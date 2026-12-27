@@ -1,0 +1,10 @@
+node_modules
+dist
+.env
+.git
+*.pdf
+*.md
+test
+.DS_Store
+data
+deploy.sh

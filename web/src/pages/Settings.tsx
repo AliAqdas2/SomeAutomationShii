@@ -1,0 +1,57 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Check, Copy, KeyRound, TriangleAlert } from 'lucide-react';
+import { api, Load, Page, Pill, Switch, useAct, useGet, useToast } from '../lib';
+import { useTour } from '../Tour';
+import { STEP_FOR } from '../tour-steps';
+
+const TEST: Record<string, string> = { OpenAI: 'openai', GoHighLevel: 'ghl', Apollo: 'apollo', 'Companies House': 'companies' };
+const NEED: Record<string, string[]> = { OpenAI: ['OPENAI_API_KEY'], GoHighLevel: ['GHL_TOKEN', 'GHL_LOCATION_ID'], Apollo: ['APOLLO_API_KEY'], 'Companies House': ['COMPANIES_HOUSE_API_KEY'] };
+const WHY: Record<string, string> = { OpenAI: 'Writes the drafts, sorts replies and searches the knowledge base.', GoHighLevel: 'Holds every contact, sends the messages and shows the full timeline.', Apollo: 'Where HUNTER looks for firms and people.', 'Companies House': 'Checks that a firm is a limited company or LLP before any cold email.', 'Links in messages': 'Where the sign-up and booking links go.', Webhooks: 'Other systems must send this secret, or their messages are refused.', 'This site': 'Where this app lives on the internet.', 'Lead search': 'Who HUNTER looks for in Apollo.', 'Sending rules': 'CONDUCTOR applies these to every message.' };
+const ORDER = ['OpenAI', 'GoHighLevel', 'Apollo', 'Companies House', 'Webhooks', 'This site', 'Lead search', 'Sending rules', 'Links in messages'];
+export default function Settings() {
+  const q = useGet<any[]>('/settings', 60000); const m = useGet('/settings/mode', 15000);
+  return <Page title="Settings" sub="Everything is set up here. Changes take effect as soon as you save, and keys are encrypted in the database.">
+    <Load q={q}><Load q={m}>{m.data && q.data && <><Steps m={m.data} fields={q.data} /><div className="grid lg:grid-cols-2 gap-5 items-start mb-5"><Demo m={m.data} /><Live m={m.data} /></div>
+      <div className="grid lg:grid-cols-2 gap-5 items-start">{ORDER.map((g) => <Group key={g} name={g} fields={q.data!.filter((f) => f.group === g)} stages={g === 'GoHighLevel' ? m.data.stages : undefined} />)}<Password /></div></>}</Load></Load></Page>;
+}
+function Steps({ m, fields }: { m: any; fields: any[] }) {
+  const { start } = useTour(); const has = (k: string) => fields.find((f) => f.key === k)?.set;
+  const list: [string, boolean, string, string][] = [['Connect OpenAI', m.openai, 'so drafts are written for each person', 'openai'], ['Connect GoHighLevel', m.ghl, 'so contacts and messages have a home', 'pipeline'], ['Connect Apollo', has('APOLLO_API_KEY'), 'so HUNTER can find leads', 'apollo'], ['Turn off demo mode', !m.demo, 'when you are ready for real customers', 'demo'], ['Turn on live sending', m.live, 'last of all', 'live']];
+  if (list.every(([, d]) => d)) return null;
+  return <ol data-tour="checklist" className="card p-5 mb-5 grid sm:grid-cols-2 lg:grid-cols-5 gap-4">{list.map(([l, d, w, id], i) => <li key={l} className="flex gap-2.5"><span className={`size-6 rounded-full grid place-items-center text-[12px] font-semibold shrink-0 ${d ? 'bg-grow text-white' : 'border border-line text-soft'}`}>{d ? <Check size={13} strokeWidth={3} aria-label="Done" /> : i + 1}</span><span><b className="font-semibold block leading-snug">{l}</b><span className="text-soft text-[12.5px] block">{w}</span>{!d && <button className="text-find text-[13px] hover:underline cursor-pointer" aria-label={`Show me how: ${l}`} onClick={() => start('setup', id)}>Show me how</button>}</span></li>)}</ol>;
+}
+function Demo({ m }: { m: any }) {
+  const act = useAct();
+  const flip = (on: boolean) => { if (on || confirm('Turn off demo mode? The sample people, drafts and tasks will be deleted. Anything real stays.')) act.mutate({ run: () => api('/settings/demo', 'POST', { on }), done: on ? 'Sample data is ready' : 'Demo mode is off and the sample data is gone' }); };
+  return <section data-tour="demo" className="card p-5 flex gap-4"><div className="flex-1"><h2 className="font-semibold text-[16px]">Demo mode</h2><p className="text-soft text-[13px]">{act.isPending ? 'Working. This takes a few seconds.' : m.demo ? 'On. The app is filled with made-up customers for showing people round.' : 'Off. You are only seeing real contacts.'}</p></div><Switch label="Demo mode" on={m.demo} disabled={act.isPending} onChange={flip} /></section>;
+}
+function Live({ m }: { m: any }) {
+  const act = useAct(); const [ask, setAsk] = useState(false); const [password, setPassword] = useState('');
+  const why = m.demo ? 'Turn off demo mode first.' : !m.ghl ? 'Connect GoHighLevel first.' : '';
+  return <section data-tour="live" className="card p-5"><div className="flex gap-4"><div className="flex-1"><h2 className="font-semibold text-[16px]">Live sending</h2><p className="text-soft text-[13px]">{m.live ? 'On. Approved messages go to real people through GoHighLevel.' : `Off. Messages are recorded but never sent. ${why}`}</p></div><Switch label="Live sending" on={m.live} disabled={act.isPending || (!m.live && Boolean(why))} onChange={(on) => (on ? setAsk(true) : act.mutate({ run: () => api('/settings/live', 'POST', { on: false }), done: 'Live sending is off' }))} /></div>
+    {ask && !m.live && <form className="mt-4 bg-amber-50 text-amber-950 rounded-lg p-4 rise" onSubmit={(e) => { e.preventDefault(); act.mutate({ run: async () => { await api('/settings/live', 'POST', { on: true, password }); setAsk(false); setPassword(''); }, done: 'Live sending is on' }); }}>
+      <p className="flex gap-2"><TriangleAlert size={17} className="shrink-0 mt-0.5 text-amber-700" /><span>From now on, approved messages reach real people. {m.waiting > 0 ? `${m.waiting} approved message${m.waiting > 1 ? 's are' : ' is'} already waiting and will go out when due.` : 'Nothing is waiting to go out.'}</span></p>
+      <label className="label mt-3" htmlFor="live-pw">Your dashboard password</label><input id="live-pw" type="password" autoComplete="current-password" className="field" value={password} onChange={(e) => setPassword(e.target.value)} /><div className="flex gap-2 mt-3"><button className="btn-main" disabled={!password || act.isPending}>Turn on live sending</button><button type="button" className="btn-quiet" onClick={() => setAsk(false)}>Cancel</button></div></form>}</section>;
+}
+function Password() {
+  const act = useAct(); const [cur, setCur] = useState(''); const [next, setNext] = useState('');
+  return <form className="card p-5" onSubmit={(e) => { e.preventDefault(); act.mutate({ run: async () => { await api('/settings/password', 'POST', { current: cur, next }); setCur(''); setNext(''); }, done: 'Password changed. Everyone else has been signed out.' }); }}><h2 className="font-semibold text-[16px]">Dashboard password</h2><p className="text-soft text-[13px] mb-4">Changing it signs everyone else out.</p>
+    <label className="label" htmlFor="cur">Current password</label><input id="cur" type="password" autoComplete="current-password" className="field" value={cur} onChange={(e) => setCur(e.target.value)} /><label className="label mt-3.5" htmlFor="next">New password</label><input id="next" type="password" autoComplete="new-password" minLength={10} className="field" value={next} onChange={(e) => setNext(e.target.value)} /><p className="text-soft text-[12.5px] mt-1">10 or more characters</p><button className="btn-main mt-4" disabled={!cur || next.length < 10 || act.isPending}>Change password</button></form>;
+}
+function Group({ name, fields, stages }: { name: string; fields: any[]; stages?: string[] }) {
+  const act = useAct(); const toast = useToast(); const { start } = useTour(); const [v, set] = useState<Record<string, string>>({});
+  const changed = Object.fromEntries(Object.entries(v).filter(([k, x]) => { const f = fields.find((y) => y.key === k); return f.secret ? x.trim() !== '' : x !== f.value; }));
+  const ready = NEED[name]?.every((k) => fields.find((f) => f.key === k)?.set);
+  const save = () => act.mutate({ run: async () => { await api('/settings', 'PUT', { values: changed }); set({}); }, done: `${name} saved` });
+  return <form data-tour={name} data-dirty={Object.keys(changed).length > 0} className="card p-5" autoComplete="off" onSubmit={(e) => { e.preventDefault(); save(); }}>
+    <header className="flex items-start gap-3 mb-4"><div className="flex-1"><h2 className="font-semibold text-[16px]">{name}</h2><p className="text-soft text-[13px]">{WHY[name]}</p>{STEP_FOR[name] && <button type="button" className="text-find text-[13px] hover:underline cursor-pointer" aria-label={`How to set this up: ${name}`} onClick={() => start('setup', STEP_FOR[name])}>How to set this up</button>}</div>{NEED[name] && <Pill tone={ready ? 'good' : 'plain'}>{ready ? 'Key saved' : 'Not connected'}</Pill>}</header>
+    <div className="space-y-3.5">{fields.map((f) => <div key={f.key}><label className="label" htmlFor={f.key}>{f.label}</label>
+      <div className="flex gap-2"><input id={f.key} name={f.key} className="field" type={f.secret ? 'password' : 'text'} autoComplete={f.secret ? 'new-password' : 'off'} spellCheck={false} placeholder={f.secret ? (f.set ? `Saved, ${f.value}. Paste a new one to replace it` : 'Paste the key') : ''} value={v[f.key] ?? (f.secret ? '' : f.value)} onChange={(e) => set({ ...v, [f.key]: e.target.value })} />
+        {f.key === 'WEBHOOK_SECRET' && <button type="button" className="btn-plain h-[42px]" onClick={async () => { try { await navigator.clipboard.writeText((await api('/settings/webhook-secret', 'POST')).value); toast('Secret copied'); } catch (e) { toast((e as Error).message, true); } }}><Copy size={15} />Copy</button>}
+        {f.secret && f.source === 'app' && f.key !== 'WEBHOOK_SECRET' && <button type="button" className="btn-quiet h-[42px]" onClick={() => confirm(`Remove the saved ${name} key?`) && act.mutate({ run: () => api('/settings', 'PUT', { values: { [f.key]: '' } }), done: 'Removed' })}>Remove</button>}</div>
+      {f.unreadable ? <p className="text-red-700 text-[13px] mt-1">This key can no longer be read because the server's master key changed. Enter it again.</p> : (f.help || f.source === 'server' && f.secret) && <p className="text-soft text-[12.5px] mt-1">{[f.help, f.source === 'server' && f.secret && 'Currently set on the server'].filter(Boolean).join('. ')}</p>}</div>)}</div>
+    {stages && <details open={!ready} data-tour="ghl-pipeline" className="mt-4 text-[13px]"><summary className="cursor-pointer font-medium">Create this pipeline in GoHighLevel first</summary><p className="text-soft mt-1.5">Make a pipeline with the name above and these ten stages, spelled exactly like this. Then create a private integration that can read and write contacts, conversations, messages and opportunities.</p><ol className="list-decimal pl-5 mt-1.5">{stages.map((x) => <li key={x}>{x}</li>)}</ol></details>}
+    {name === 'Webhooks' && <p className="text-[13px] mt-3"><Link className="text-find hover:underline" to="/system">See the addresses other systems should use</Link></p>}
+    <div className="flex gap-2 mt-4"><button className="btn-main" disabled={!Object.keys(changed).length || act.isPending}><KeyRound size={15} />Save</button>{TEST[name] && ready && <button type="button" className="btn-plain" disabled={act.isPending || Object.keys(changed).length > 0} onClick={() => act.mutate({ run: () => api(`/system/test/${TEST[name]}`, 'POST'), done: (r) => r.result })}>{act.isPending ? 'Working' : 'Test connection'}</button>}</div></form>;
+}

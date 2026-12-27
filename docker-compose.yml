@@ -1,0 +1,38 @@
+# Nothing here needs editing. Run ./deploy.sh, then set everything up in the app.
+name: heyteam-automation
+services:
+  app:
+    build: .
+    image: heyteam-automation
+    container_name: heyteam-automation
+    restart: unless-stopped
+    init: true
+    environment:
+      # Set DATABASE_URL in a .env file only if you would rather use a Postgres you already have.
+      DATABASE_URL: ${DATABASE_URL:-postgres://heyteam:heyteam@heyteam-db:5432/heyteam}
+    volumes:
+      - app-data:/data # holds the key that unlocks saved settings
+    ports:
+      - "127.0.0.1:${HOST_PORT:-3100}:3000" # reachable from this machine only; Caddy faces the internet
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      heyteam-db: { condition: service_healthy }
+    security_opt: ["no-new-privileges:true"]
+    logging: &logs
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  heyteam-db:
+    image: pgvector/pgvector:pg17
+    container_name: heyteam-db
+    restart: unless-stopped
+    environment: { POSTGRES_USER: heyteam, POSTGRES_PASSWORD: heyteam, POSTGRES_DB: heyteam } # private network, no open port
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U heyteam -h 127.0.0.1"], interval: 3s, timeout: 3s, retries: 40 }
+    logging: *logs
+
+volumes:
+  app-data:
+  db-data:

@@ -1,0 +1,47 @@
+@import "tailwindcss";
+@import "@fontsource/poppins/latin-400.css";
+@import "@fontsource/poppins/latin-500.css";
+@import "@fontsource/poppins/latin-600.css";
+@theme {
+  --font-sans: "Poppins", ui-sans-serif, system-ui, sans-serif;
+  --color-navy: #0f1b3d;
+  --color-navy-2: #1b2850;
+  --color-ink: #17213f;
+  --color-soft: #55607d;
+  --color-line: #e1e5ee;
+  --color-page: #f4f6fa;
+  --color-find: #2563eb;
+  --color-convert: #7c3aed;
+  --color-onboard: #0d9488;
+  --color-support: #d97706;
+  --color-grow: #059669;
+}
+body { @apply bg-page text-ink text-[14px] leading-relaxed antialiased; }
+h1, h2, h3 { text-wrap: balance; }
+:focus-visible { outline: 2px solid var(--color-find); outline-offset: 2px; }
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 h-9 font-medium text-[13px] whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed; }
+@layer components {
+  .card { @apply bg-white border border-line rounded-xl; }
+  .btn-main { @apply btn bg-navy text-white hover:bg-navy-2; }
+  .btn-plain { @apply btn bg-white border border-line hover:border-soft; }
+  .btn-quiet { @apply btn text-soft hover:bg-page hover:text-ink px-2.5; }
+  .field { @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-[14px] placeholder:text-soft/70 focus:border-find focus:outline-none; }
+  .label { @apply block text-[13px] font-medium mb-1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rise { animation: rise .35s ease-out both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.tour-body { @apply space-y-2; }
+.tour-body ol { @apply list-decimal pl-5 space-y-1; }
+.tour-body code { @apply bg-page rounded px-1 text-[13px]; }
+.tour-body b { @apply font-semibold; }
+.tour-warn { @apply bg-amber-50 text-amber-950 rounded-lg px-3 py-2; }
+.tour-list { @apply divide-y divide-line; }
+.tour-list li { @apply flex justify-between gap-4 py-1.5; }
+.tour-list span { @apply text-right text-soft; }
+.tour-late { animation: tour-late .01s .3s both; }
+@keyframes tour-late { from { visibility: hidden; } to { visibility: visible; } }
+.touring .toasts { top: 1rem; bottom: auto; }
+@media (max-width: 767px) { .touring body { padding-bottom: 56vh; } }

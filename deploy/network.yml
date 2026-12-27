@@ -1,0 +1,8 @@
+# deploy.sh adds this when Caddy runs in a container, so Caddy can reach the app by name.
+services:
+  app:
+    networks: [default, caddy]
+networks:
+  caddy:
+    external: true
+    name: ${CADDY_NETWORK}
