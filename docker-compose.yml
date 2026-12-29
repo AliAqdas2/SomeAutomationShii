@@ -1,4 +1,4 @@
-# Nothing here needs editing. Run ./deploy.sh, then set everything up in the app.
+# Nothing here needs editing. To change a value, copy .env.example to .env and edit that.
 name: heyteam-automation
 services:
   app:
@@ -8,8 +8,12 @@ services:
     restart: unless-stopped
     init: true
     environment:
-      # Set DATABASE_URL in a .env file only if you would rather use a Postgres you already have.
+      # Without DATABASE_URL in .env, the app uses the heyteam-db container below.
       DATABASE_URL: ${DATABASE_URL:-postgres://heyteam:heyteam@heyteam-db:5432/heyteam}
+      DATABASE_SSL: ${DATABASE_SSL:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
     volumes:
       - app-data:/data # holds the key that unlocks saved settings
     ports:

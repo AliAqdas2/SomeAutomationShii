@@ -11,7 +11,10 @@ export const config = {
   databaseUrl: env.DATABASE_URL || 'postgres://postgres:postgres@localhost:5432/heyteam',
   databaseSsl: bool(env.DATABASE_SSL, false),
   dataDir: env.DATA_DIR || './data',
+  adminEmail: (env.ADMIN_EMAIL || 'nadeem.mohammed@deffinity.com').trim(),
   adminPassword: env.ADMIN_PASSWORD || '',
+  /** The password a new install starts with, hashed. ADMIN_PASSWORD, or a password changed in Settings, replaces it. */
+  adminDefault: { salt: '83d8bba6ab7bc408f4612f4604f5fc12', hash: '9a8f50d8550d3443031606e94bbdb51069dee263ceba0c2c3052d974e79d98d6' } as { salt: string; hash: string } | null,
   sessionSecret: env.SESSION_SECRET || '',
   webhookSecret: env.WEBHOOK_SECRET || '',
 

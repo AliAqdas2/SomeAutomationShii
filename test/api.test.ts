@@ -25,7 +25,7 @@ test('service', { skip: url ? false : 'set TEST_DATABASE_URL to run' }, async (t
     });
   });
   await new Promise<void>((r) => ai.listen(0, '127.0.0.1', r));
-  Object.assign(process.env, { DATABASE_URL: url, ADMIN_PASSWORD: 'test-password', SESSION_SECRET: SECRET, WEBHOOK_SECRET: SECRET, DEMO_MODE: 'false', SEND_MODE: 'live', PUBLIC_URL: 'http://localhost', OPENAI_API_KEY: 'k', OPENAI_BASE_URL: `http://127.0.0.1:${(ai.address() as any).port}/v1`, GHL_TOKEN: 't', GHL_LOCATION_ID: 'loc' });
+  Object.assign(process.env, { DATABASE_URL: url, ADMIN_EMAIL: 'Boss@firm.co.uk', ADMIN_PASSWORD: 'test-password', SESSION_SECRET: SECRET, WEBHOOK_SECRET: SECRET, DEMO_MODE: 'false', SEND_MODE: 'live', PUBLIC_URL: 'http://localhost', OPENAI_API_KEY: 'k', OPENAI_BASE_URL: `http://127.0.0.1:${(ai.address() as any).port}/v1`, GHL_TOKEN: 't', GHL_LOCATION_ID: 'loc' });
 
   const { STAGES } = await import('../server/conductor.ts');
   const realFetch = globalThis.fetch; let ghlDown = false;
@@ -58,8 +58,9 @@ test('service', { skip: url ? false : 'set TEST_DATABASE_URL to run' }, async (t
 
   await t.test('the dashboard needs a password', async () => {
     assert.equal((await call('/api/overview')).status, 401);
-    assert.equal((await call('/api/login', 'POST', { password: 'wrong' })).status, 401);
-    const r = await call('/api/login', 'POST', { password: 'test-password' }); assert.equal(r.status, 200);
+    assert.equal((await call('/api/login', 'POST', { email: 'boss@firm.co.uk', password: 'wrong' })).status, 401);
+    assert.equal((await call('/api/login', 'POST', { email: 'other@firm.co.uk', password: 'test-password' })).status, 401);
+    const r = await call('/api/login', 'POST', { email: 'boss@firm.co.uk', password: 'test-password' }); assert.equal(r.status, 200);
     cookie = r.headers.get('set-cookie')!.split(';')[0];
     assert.equal((await call('/api/overview')).status, 200);
     assert.equal((await call('/api/overview', 'GET', undefined, { cookie: cookie.replace('session=', 'session=9') })).status, 401);
@@ -175,7 +176,7 @@ test('service', { skip: url ? false : 'set TEST_DATABASE_URL to run' }, async (t
     assert.equal((await call('/api/settings', 'PUT', { values: { SEND_UNTIL_HOUR: '5' } })).status, 409);
   });
   await t.test('first run: only someone with the server log can claim it, once; a new password signs others out', async () => {
-    const { config } = await import('../server/config.ts'); const { setupCode } = await import('../server/setup.ts'); config.adminPassword = '';
+    const { config } = await import('../server/config.ts'); const { setupCode } = await import('../server/setup.ts'); config.adminPassword = ''; config.adminDefault = null;
     const start = (d: object) => call('/api/setup', 'POST', { code: setupCode.toLowerCase(), password: 'a-long-password', public_url: 'https://auto.example.com', demo: false, ...d }, { cookie: '' });
     assert.equal(((await (await call('/api/setup')).json()) as any).needed, true); assert.equal((await call('/api/overview')).status, 401);
     assert.equal((await start({ code: 'AAAA-BBBB-CCCC' })).status, 409); assert.equal((await start({ password: 'short' })).status, 409); assert.equal((await start({ public_url: 'ftp://x' })).status, 409);

@@ -13,7 +13,7 @@ import { enqueue, queueRunning } from './queue.ts';
 import { backfillEmbeddings, saveArticle } from './kb.ts';
 import { resetModels, think } from './llm.ts';
 import { listSettings, saveSettings } from './settings.ts';
-import { changePassword, firstSetup, passwordOk, sessionStamp, setDemo, setLive, setupNeeded } from './setup.ts';
+import { changePassword, firstSetup, loginOk, passwordOk, sessionStamp, setDemo, setLive, setupNeeded } from './setup.ts';
 import { testApollo, testCompaniesHouse } from './integrations/prospects.ts';
 import { runAgent } from './jobs.ts';
 import { draftAnswer } from './agents/support.ts';
@@ -69,8 +69,8 @@ app.post('/api/setup', async (c) => {
   return c.json({ ok: true });
 });
 app.post('/api/login', async (c) => {
-  const { password } = z.object({ password: z.string().max(200) }).parse(await c.req.json());
-  await guarded(c, () => true, async () => { if (setupNeeded() || !passwordOk(password)) throw new Problem(401, 'That password is not right.'); });
+  const { email, password } = z.object({ email: z.string().max(200), password: z.string().max(200) }).parse(await c.req.json());
+  await guarded(c, () => true, async () => { if (setupNeeded() || !loginOk(email, password)) throw new Problem(401, 'That email or password is not right.'); });
   startSession(c);
   return c.json({ ok: true });
 });

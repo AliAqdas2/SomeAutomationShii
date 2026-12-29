@@ -52,5 +52,5 @@ if curl -fs "http://127.0.0.1:$port/api/setup" | grep -q '"needed":true'; then
   echo "Then finish in your browser: https://${domain:-automation.yourdomain.com}/#code=$code"
   echo "Setup code: $code"
 else
-  echo "Updated. Your settings and data are unchanged."
+  echo "Then sign in at https://${domain:-automation.yourdomain.com}. Any existing settings and data are unchanged."
 fi

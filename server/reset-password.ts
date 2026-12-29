@@ -2,4 +2,4 @@
 import { pool, q } from './db.ts';
 await q(`DELETE FROM settings WHERE key='admin'`);
 await pool.end();
-console.log('Password removed. Restart the app, then run ./deploy.sh to get a new setup code. Nothing else has changed.');
+console.log('Password reset. Restart the app, then sign in with ADMIN_PASSWORD from .env, or the default password if that is not set. Nothing else has changed.');

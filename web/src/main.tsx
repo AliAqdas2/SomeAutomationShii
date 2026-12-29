@@ -41,13 +41,14 @@ function Setup() {
 }
 
 function Login() {
-  const qc = useQueryClient(); const [password, set] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
-  const go = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setErr(''); try { await api('/login', 'POST', { password }); await qc.resetQueries(); } catch (x) { setErr((x as Error).message); } setBusy(false); };
+  const qc = useQueryClient(); const [email, setEmail] = useState(''); const [password, set] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const go = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setErr(''); try { await api('/login', 'POST', { email, password }); await qc.resetQueries(); } catch (x) { setErr((x as Error).message); } setBusy(false); };
   return <Split><form onSubmit={go} className="w-full max-w-sm">
       <h2 className="text-[20px] font-semibold mb-5">Sign in</h2>
-      <label className="label" htmlFor="pw">Password</label><input id="pw" type="password" autoFocus autoComplete="current-password" className="field h-11" value={password} onChange={(e) => set(e.target.value)} />
+      <label className="label" htmlFor="email">Email</label><input id="email" type="email" autoFocus autoComplete="username" className="field h-11 mb-4" value={email} onChange={(e) => setEmail(e.target.value)} />
+      <label className="label" htmlFor="pw">Password</label><input id="pw" type="password" autoComplete="current-password" className="field h-11" value={password} onChange={(e) => set(e.target.value)} />
       {err && <p role="alert" className="text-red-700 mt-2">{err}</p>}
-      <button className="btn-main h-11 w-full mt-4" disabled={busy || !password}>{busy ? 'Signing in' : 'Sign in'}</button></form></Split>;
+      <button className="btn-main h-11 w-full mt-4" disabled={busy || !email || !password}>{busy ? 'Signing in' : 'Sign in'}</button></form></Split>;
 }
 
 function Shell() {

@@ -1,6 +1,6 @@
 # Deploying HeyTeam automation
 
-One command starts the app and its own Postgres. Everything else, including the password and all keys, is set up in the browser.
+One command starts the app and its own Postgres. Keys and other settings are entered in the browser.
 
 ## 1. Deploy
 
@@ -18,9 +18,11 @@ One command starts the app and its own Postgres. Everything else, including the 
    ```
 
 4. The script prints a short block for your Caddyfile. Add it and reload Caddy.
-5. Open the link the script prints. Choose a password, and you are in.
+5. Open the site and sign in with the default email and password. Change the password in **Settings → Dashboard password**, and check **Address of this site** there too: message links use it.
 
-The setup code in that link is there so a stranger who finds the site first cannot claim it.
+To start with a different sign-in, copy `.env.example` to `.env` and set `ADMIN_EMAIL` and `ADMIN_PASSWORD`. A password changed in Settings wins over the one in `.env`.
+
+**Without the script:** `docker compose up -d --build` does the same, minus the Caddy help. The app listens on `127.0.0.1:3100` on the server.
 
 **To update later:** repeat steps 2 and 3. Settings and data are kept.
 
@@ -57,11 +59,11 @@ With OpenAI connected, steps can take several seconds because the agents are wri
 | See the logs | `docker compose logs -f app` |
 | Back up the data | `docker compose exec -T heyteam-db pg_dump -U heyteam heyteam > backup.sql` |
 | Back up the master key | `docker compose cp app:/data/master.key ./master.key` |
-| Forgotten password | `docker compose exec app node server/reset-password.ts && docker compose restart app && ./deploy.sh automation.yourdomain.com` |
+| Forgotten password | `docker compose exec app node server/reset-password.ts && docker compose restart app`, then sign in with the `.env` or default password |
 
 Keep the two backups in different places. Saved keys are encrypted with the master key, so a restored database without it means entering the keys again. `docker compose down` is safe; `docker compose down -v` deletes everything.
 
-**Using your existing Postgres instead:** before the first deploy, put `DATABASE_URL=postgres://user:password@host:5432/dbname` in a file called `.env`. The included database then sits unused. Use `host.docker.internal` as the host for a Postgres installed on the server, or the container name for one that shares Caddy's network.
+**Using your existing Postgres instead:** before the first deploy, put `DATABASE_URL=postgres://user:password@host:5432/dbname` in a file called `.env` (see `.env.example`). Add `DATABASE_SSL=true` if it needs SSL. The included database then sits unused. Use `host.docker.internal` as the host for a Postgres installed on the server, or the container name for one that shares Caddy's network.
 
 **Port 3100 already taken:** put `HOST_PORT=3101` in `.env`.
 

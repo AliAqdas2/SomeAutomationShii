@@ -34,10 +34,17 @@ const eq = (a: string, b: string) => { const x = derive(a, 'compare'), y = deriv
 const hashed = (p: string): Admin => { const salt = randomBytes(16).toString('hex'); return { salt, hash: derive(p, salt).toString('hex') }; };
 
 export async function loadAdmin() { admin = (await one(`SELECT value FROM settings WHERE key='admin'`))?.value ?? null; }
-export const setupNeeded = () => !admin && !config.adminPassword;
-export const passwordOk = (p: string) => admin ? timingSafeEqual(derive(p, admin.salt), Buffer.from(admin.hash, 'hex')) : Boolean(config.adminPassword) && eq(p, config.adminPassword);
+const matches = (p: string, a: Admin) => timingSafeEqual(derive(p, a.salt), Buffer.from(a.hash, 'hex'));
+export const setupNeeded = () => !admin && !config.adminPassword && !config.adminDefault;
+/** Changed in Settings first, then ADMIN_PASSWORD, then the built-in default. */
+export const passwordOk = (p: string) => {
+  if (admin) return matches(p, admin);
+  if (config.adminPassword) return eq(p, config.adminPassword);
+  return Boolean(config.adminDefault) && matches(p, config.adminDefault!);
+};
+export const loginOk = (email: string, p: string) => { const right = passwordOk(p); return eq(email.trim().toLowerCase(), config.adminEmail.toLowerCase()) && right; };
 /** Part of every session signature, so changing the password signs everyone out. */
-export const sessionStamp = () => admin?.hash ?? config.adminPassword;
+export const sessionStamp = () => admin?.hash ?? (config.adminPassword || config.adminDefault?.hash || '');
 const strong = (p: string) => { if (p.length < 10) throw new Error('Use a password of 10 or more characters.'); };
 
 export async function firstSetup(d: { code: string; password: string; publicUrl: string; demo: boolean }) {
