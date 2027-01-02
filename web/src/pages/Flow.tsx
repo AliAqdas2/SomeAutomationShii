@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Play, RotateCcw, Square } from 'lucide-react';
-import { agentTint, api, Load, Page, useGet, useToast } from '../lib';
+import { agentTint, api, can, here, Load, Page, useGet, useToast, when } from '../lib';
 
 type Node = { id: string; x: number; y: number; w: number; h: number; to: string; label: string; sub?: string };
 const AG: [string, string][] = [['HUNTER', 'finds leads'], ['ECHO', 'drafts content'], ['SCRIBE', 'writes outreach'], ['CONCIERGE', 'answers replies'], ['BRIDGE', 'nudges sign-ups'], ['PILOT', 'guides new accounts'], ['ATLAS', 'tidies lists'], ['SENTRY', 'answers support'], ['PULSE', 'watches health'], ['UPLIFT', 'suggests upgrades'], ['ADVOCATE', 'asks for reviews']];
 const agentY = (i: number) => 14 + i * 53;
 const NODES: Node[] = [
-  { id: 'apollo', x: 10, y: 14, w: 160, h: 42, to: '/settings', label: 'Apollo' }, { id: 'ideas', x: 10, y: 67, w: 160, h: 42, to: '/content', label: "Nadeem's ideas" },
-  { id: 'form', x: 10, y: 168, w: 160, h: 56, to: '/pipeline', label: 'Website form' }, { id: 'inbox', x: 10, y: 300, w: 160, h: 56, to: '/pipeline', label: 'Replies' }, { id: 'app', x: 10, y: 432, w: 160, h: 56, to: '/pipeline', label: 'HeyTeam app' },
+  { id: 'apollo', x: 10, y: 14, w: 160, h: 42, to: '/settings', label: 'Apollo' }, { id: 'ideas', x: 10, y: 67, w: 160, h: 42, to: '/content', label: 'Your ideas' },
+  { id: 'form', x: 10, y: 168, w: 160, h: 56, to: '/pipeline', label: 'Website form' }, { id: 'inbox', x: 10, y: 300, w: 160, h: 56, to: '/pipeline', label: 'Replies' }, { id: 'app', x: 10, y: 432, w: 160, h: 56, to: '/pipeline', label: 'Your app' },
   { id: 'CONDUCTOR', x: 250, y: 130, w: 150, h: 446, to: '/agents', label: 'CONDUCTOR' },
   ...AG.map(([id, sub], i) => ({ id, sub, x: 480, y: agentY(i), w: 190, h: 42, to: '/agents', label: id })),
   { id: 'approvals', x: 750, y: 130, w: 160, h: 96, to: '/approvals', label: 'Approvals' }, { id: 'tasks', x: 750, y: 420, w: 160, h: 96, to: '/tasks', label: 'Tasks' },
@@ -96,7 +96,7 @@ export default function Flow() {
   const lit = (id: string) => now?.at === id || now?.edges.some((e) => e.split('>').includes(id));
   return <Page title="Live flow" sub="Every box is a working part of the system. The dot follows each action as it happens." action={<div className="flex flex-wrap gap-2">
     {mode !== 'live' ? <button className="btn-plain" onClick={halt}><Square size={13} />Stop</button> : <button className="btn-plain" disabled={!data} onClick={replay}><RotateCcw size={15} />Replay recent</button>}
-    {me.data?.demo && <button className="btn-main" disabled={mode === 'run' || !data} onClick={run}><Play size={14} />{mode === 'run' ? 'Running Sarah through' : 'Run a customer through'}</button>}</div>}>
+    {me.data?.demo && can('configure') && <button className="btn-main" disabled={mode === 'run' || !data} onClick={run}><Play size={14} />{mode === 'run' ? 'Running Sarah through' : 'Run a customer through'}</button>}</div>}>
     <Load q={{ data, error: err, refetch: poll }}>{data && <>
       <div data-tour="flow" className="card overflow-hidden">
         <div className="flex items-center gap-3 px-5 py-3 border-b border-line min-h-[62px]"><span className={`inline-flex items-center gap-2 font-semibold text-[13px] whitespace-nowrap ${now ? '' : 'text-soft'}`}><i className="size-2.5 rounded-full" style={{ background: now ? agentTint(now.e.actor) : '#94a3b8' }} />{!now ? 'Waiting for the next action' : now.replay ? 'Replaying' : 'Happening now'}</span>
@@ -104,18 +104,35 @@ export default function Flow() {
         <div className="overflow-x-auto"><svg viewBox="0 0 1160 622" className="w-full min-w-[920px] block p-3" role="img" aria-label="Flowchart: leads, replies and app events go to CONDUCTOR, which hands work to eleven agents. Their drafts go to Approvals, then a rules check, then the customer. Work that needs a person goes to Tasks.">
           <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8z" fill="#aab4c8" /></marker></defs>
           {Object.entries(EDGES).map(([id, d]) => { const on = now?.edges.includes(id); return <path key={id} ref={(el) => { paths.current[id] = el; }} d={d} fill="none" stroke={on ? agentTint(now!.e.actor) : '#cfd6e4'} strokeWidth={on ? 2.5 : 1.25} markerEnd={on ? undefined : 'url(#arrow)'} />; })}
-          {NODES.map((n) => { const on = lit(n.id), ag = data.agents[n.id], off = ag && !ag.enabled, dark = n.id === 'CONDUCTOR', col = ag && !dark ? agentTint(n.id) : '#0f1b3d', human = ['approvals', 'tasks'].includes(n.id);
+          {NODES.map((n) => { const on = lit(n.id), ag = data.agents[n.id], off = ag && !ag.enabled, dark = n.id === 'CONDUCTOR', col = ag && !dark ? agentTint(n.id) : '#0b1120', human = ['approvals', 'tasks'].includes(n.id);
             return <Link key={n.id} to={n.to} aria-label={`${n.label}. ${sub[n.id] ?? n.sub ?? ''}`}><g opacity={off ? .45 : 1} style={{ transition: 'filter .2s', filter: on ? `drop-shadow(0 0 9px ${col}80)` : undefined }}>
-              <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={9} fill={dark ? '#0f1b3d' : on && ag ? col : human ? '#fff8e6' : '#fff'} stroke={on ? col : human ? '#e8c877' : '#cbd3e1'} strokeWidth={on ? 2.5 : 1.25} />
+              <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={9} fill={dark ? '#0b1120' : on && ag ? col : human ? '#fff8e6' : '#fff'} stroke={on ? col : human ? '#e8c877' : '#cbd3e1'} strokeWidth={on ? 2.5 : 1.25} />
               {ag && !dark && !on && <rect x={n.x + 9} y={n.y + 11} width={4} height={n.h - 22} rx={2} fill={col} />}
               {ag && !dark ? <><text x={n.x + 21} y={n.y + 18} fontSize="12.5" fontWeight="600" fill={on ? '#fff' : '#17213f'}>{n.label}</text><text x={n.x + 21} y={n.y + 33} fontSize="11" fill={on ? '#fff' : '#55607d'}>{off ? 'paused' : n.sub}</text><text x={n.x + n.w - 11} y={n.y + 26} fontSize="13" fontWeight="600" textAnchor="end" fill={on ? '#fff' : '#17213f'}>{ag.n}</text></>
                 : dark ? <><text x={n.x + n.w / 2} y={mid(n) - 34} fontSize="15" fontWeight="600" textAnchor="middle" fill="#fff">CONDUCTOR</text>{['Reads every event,', 'moves the stage', 'and picks the agent'].map((l, i) => <text key={l} x={n.x + n.w / 2} y={mid(n) - 8 + i * 17} fontSize="12" textAnchor="middle" fill="#d5dcec">{l}</text>)}</>
-                : <><text x={n.x + n.w / 2} y={mid(n) - (n.id === 'gate' || human ? 14 : 2)} fontSize="13.5" fontWeight="600" textAnchor="middle" fill="#17213f">{n.label}</text><text x={n.x + n.w / 2} y={mid(n) + (n.id === 'gate' || human ? 4 : 14)} fontSize="11.5" textAnchor="middle" fill="#55607d">{sub[n.id]}</text>{(n.id === 'gate' || human) && <text x={n.x + n.w / 2} y={mid(n) + 22} fontSize="11" textAnchor="middle" fill="#55607d">{n.id === 'gate' ? 'hours, limits, opt-outs' : n.id === 'approvals' ? 'or autopilot, once earned' : 'calls, bugs, hard cases'}</text>}</>}
+                : <><text x={n.x + n.w / 2} y={mid(n) - (n.id === 'gate' || human ? 14 : 2)} fontSize="13.5" fontWeight="600" textAnchor="middle" fill="#17213f">{n.id === 'app' && here.biz.name.length < 15 ? `${here.biz.name} app` : n.label}</text><text x={n.x + n.w / 2} y={mid(n) + (n.id === 'gate' || human ? 4 : 14)} fontSize="11.5" textAnchor="middle" fill="#55607d">{sub[n.id]}</text>{(n.id === 'gate' || human) && <text x={n.x + n.w / 2} y={mid(n) + 22} fontSize="11" textAnchor="middle" fill="#55607d">{n.id === 'gate' ? 'hours, limits, opt-outs' : n.id === 'approvals' ? 'or autopilot, once earned' : 'calls, bugs, hard cases'}</text>}</>}
             </g></Link>; })}
           <text x={635} y={600} fontSize="11.5" textAnchor="middle" fill="#55607d">When they reply, the unsent messages stop and it starts again</text>
-          <circle ref={dot} r="7" fill={now ? agentTint(now.e.actor) : '#0f1b3d'} stroke="#fff" strokeWidth="2.5" style={{ opacity: 0, pointerEvents: 'none' }} />
+          <circle ref={dot} r="7" fill={now ? agentTint(now.e.actor) : '#0b1120'} stroke="#fff" strokeWidth="2.5" style={{ opacity: 0, pointerEvents: 'none' }} />
         </svg></div>
         <ol className="flex overflow-x-auto border-t border-line p-3 gap-1.5" aria-label="Pipeline stages">{data.stages.map((s: any) => { const on = now?.stage === s.label; return <li key={s.key} className={`flex-1 min-w-[104px] rounded-lg px-2.5 py-2 text-center transition-colors ${on ? 'bg-navy text-white' : 'bg-page'}`}><b className="block text-[18px] leading-tight font-semibold">{s.n}</b><span className={`text-[12px] ${on ? '' : 'text-soft'}`}>{s.label}</span></li>; })}</ol>
       </div>
-      <section className="card p-5 mt-5"><h2 className="font-semibold text-[16px] mb-2">Last few actions shown</h2><p className="text-soft text-[13px] mb-1">Numbers beside each agent are its actions this week.</p><ol className="divide-y divide-line">{log.map((e) => <li key={e.id} className="py-2 grid sm:grid-cols-[120px_1fr] gap-x-3"><span className="inline-flex items-center gap-1.5 font-semibold text-[12.5px]"><i className="size-2 rounded-full" style={{ background: agentTint(e.actor) }} />{e.actor}</span><span>{e.action} <Link to={`/contacts/${e.contact_id}`} className="text-soft hover:underline">for {e.company}</Link></span></li>)}</ol></section></>}</Load></Page>;
+      <section className="card p-5 mt-5"><h2 className="font-semibold text-[16px] mb-2">Last few actions shown</h2><p className="text-soft text-[13px] mb-1">Numbers beside each agent are its actions this week.</p><ol className="divide-y divide-line">{log.map((e) => <li key={e.id} className="py-2 grid sm:grid-cols-[120px_1fr] gap-x-3"><span className="inline-flex items-center gap-1.5 font-semibold text-[12.5px]"><i className="size-2 rounded-full" style={{ background: agentTint(e.actor) }} />{e.actor}</span><span>{e.action} <Link to={`/contacts/${e.contact_id}`} className="text-soft hover:underline">for {e.company}</Link></span></li>)}</ol></section><History /></>}</Load></Page>;
+}
+
+const KINDS = [['', 'Any result'], ['sent', 'Sent or simulated'], ['drafted', 'Drafted'], ['approved', 'Approved'], ['held', 'Held back or blocked'], ['task', 'Needs a person'], ['moved', 'Moved stage']];
+/** The same actions as a list that can be searched, for finding out what happened and why. */
+function History() {
+  const [f, setF] = useState({ stage: '', status: '', from: '', to: '' }), [rows, setRows] = useState<any[] | null>(null), [err, setErr] = useState<any>(null), [more, setMore] = useState(false);
+  const load = useCallback(async (before?: number) => {
+    const p = new URLSearchParams(Object.entries(f).filter(([, v]) => v)); if (f.to) p.set('to', new Date(+new Date(f.to) + 864e5).toISOString().slice(0, 10)); if (before) p.set('before', String(before));
+    try { const r = await api<any[]>(`/timeline?${p}`); setRows((old) => (before ? [...(old ?? []), ...r] : r)); setMore(r.length === 100); setErr(null); } catch (e) { setErr(e); }
+  }, [f]);
+  useEffect(() => { void load(); }, [load]);
+  const pick = (k: string, label: string, list: string[][]) => <label><span className="sr-only">{label}</span><select className="field h-9 py-0 w-auto" value={(f as any)[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })}>{list.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>;
+  return <section className="card p-5 mt-5"><div className="flex flex-wrap items-center gap-2 mb-3"><h2 className="font-semibold text-[16px] mr-auto">History</h2>{pick('stage', 'Stage', [['', 'Every stage'], ...['Find', 'Convert', 'Onboard', 'Support', 'Grow'].map((x) => [x, x])])}{pick('status', 'Result', KINDS)}
+      <label className="flex items-center gap-1.5 text-soft">From<input type="date" className="field h-9 w-auto" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></label><label className="flex items-center gap-1.5 text-soft">to<input type="date" className="field h-9 w-auto" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></label></div>
+    <Load q={{ data: rows, error: err, refetch: () => void load() }}>{rows?.length === 0 ? <p className="text-soft py-4">Nothing matches.</p> : <><div className="overflow-x-auto"><table className="w-full min-w-[760px]"><thead><tr className="text-left text-soft text-[13px]"><th className="font-medium py-1.5 pr-4">When</th><th className="font-medium pr-4">Who</th><th className="font-medium pr-4">What happened</th><th className="font-medium pr-4">Contact</th><th className="font-medium">Trace</th></tr></thead>
+      <tbody>{rows?.map((t) => <tr key={t.id} className="border-t border-line align-top"><td className="py-2 pr-4 whitespace-nowrap text-soft text-[13px]">{when(t.at)}</td><td className="py-2 pr-4 whitespace-nowrap font-semibold text-[12.5px]">{t.actor}</td><td className="py-2 pr-4">{t.action}{t.why && <span className="block text-soft text-[13px]">{t.why}</span>}</td><td className="py-2 pr-4">{t.contact_id && <Link className="hover:underline" to={`/contacts/${t.contact_id}`}>{t.company}</Link>}</td><td className="py-2 text-soft text-[12px] font-mono" title={t.trace ?? ''}>{t.trace?.slice(0, 8)}</td></tr>)}</tbody></table></div>
+      {more && <button className="btn-plain mt-3" onClick={() => void load(rows!.at(-1).id)}>Show more</button>}</>}</Load></section>;
 }

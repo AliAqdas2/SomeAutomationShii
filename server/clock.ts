@@ -11,9 +11,10 @@ export const DAY = 24 * HOUR;
 export const ago = (ms: number) => new Date(now().getTime() - ms);
 export const ahead = (ms: number) => new Date(now().getTime() + ms);
 
-const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: config.timezone, hour: 'numeric', hourCycle: 'h23', weekday: 'short' });
+const zones = new Map<string, Intl.DateTimeFormat>();
+const fmt = () => { const z = config.timezone; if (!zones.has(z)) zones.set(z, new Intl.DateTimeFormat('en-GB', { timeZone: z, hour: 'numeric', hourCycle: 'h23', weekday: 'short' })); return zones.get(z)!; };
 export function inSendWindow(d: Date) {
-  const p = Object.fromEntries(fmt.formatToParts(d).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(fmt().formatToParts(d).map((x) => [x.type, x.value]));
   const hour = Number(p.hour);
   return !['Sat', 'Sun'].includes(p.weekday) && hour >= config.quietUntil && hour < config.quietFrom;
 }

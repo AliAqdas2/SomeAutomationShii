@@ -1,48 +1,41 @@
 import { z } from 'zod';
 import { ago, HOUR, now } from '../clock.ts';
+import { maybeCtx, profile } from '../context.ts';
 import { one, q } from '../db.ts';
 import { think } from '../llm.ts';
-import { FACTS } from '../prompts.ts';
+import { facts } from '../prompts.ts';
 import { cancelPending, createContact, createTask, logToTimeline, moveStage, readContact, sendDraft, type Contact } from '../tools.ts';
 
-export const CHECKLIST = [
-  { key: 'company', label: 'Company details added', next: 'Add your business name and your sites', why: 'so jobs show up in the right place' },
-  { key: 'crew', label: '3 or more workers added', next: 'Add at least three people from your crew', why: 'so there is someone to offer a shift to' },
-  { key: 'job', label: 'First job created', next: 'Create your first job with a customer, site, date and time', why: 'so you have something real to offer' },
-  { key: 'offer', label: 'First job offered to crew', next: 'Offer that job to your crew', why: 'so you can see who says yes without ringing round' },
-  { key: 'reply', label: 'First worker reply received', next: 'Ask one of your crew to open the app and answer the offer', why: 'so you can see an accepted shift for yourself' },
-];
-
+/** Where an account has got to on this business's own activation steps. */
 export async function checklist(accountId: string | null) {
-  const r = accountId ? await one(
-    `SELECT bool_or(type='company.updated') company,
-      coalesce(max((payload->>'worker_count')::int) FILTER (WHERE type='worker.added'),0) >= 3 OR count(*) FILTER (WHERE type='worker.added') >= 3 crew,
-      bool_or(type='job.created') job, bool_or(type='job.offered') offer, bool_or(type='job.offer_replied') reply, max(occurred_at) last_event
-     FROM events WHERE account_id=$1`, [accountId]) : {};
-  return { steps: CHECKLIST.map((s) => ({ key: s.key, label: s.label, done: Boolean(r?.[s.key]) })), lastEvent: r?.last_event as Date | undefined };
+  const steps = profile().activation.steps;
+  const rows = accountId ? await q(`SELECT type, count(*)::int n, max(coalesce(payload->>'count', payload->>'worker_count')::int) total, max(occurred_at) last FROM events WHERE account_id=$1 GROUP BY type`, [accountId]) : [];
+  const done = (event: string, min: number) => { const r = rows.find((x) => x.type === event); return Boolean(r && Math.max(r.n, r.total ?? 0) >= min); };
+  return { steps: steps.map((s) => ({ key: s.key, label: s.label, done: done(s.event, s.min) })) };
 }
 
 const Msg = z.object({ subject: z.string(), body: z.string() });
 export async function runPilotFor(c: Contact) {
   if (c.activated_at || !c.account_id || c.opted_out) return;
-  const { steps } = await checklist(c.account_id);
-  const offered = steps[3].done, replied = steps[4].done;
-  if (offered && replied) {
+  const p = profile(), { steps } = await checklist(c.account_id);
+  if (!steps.length) return;
+  const need = p.activation.needs.length ? p.activation.needs : steps.map((s) => s.key);
+  if (need.every((k) => steps.find((s) => s.key === k)?.done)) {
     await cancelPending(c, 'Already activated', 'PILOT');
     await q(`UPDATE contacts SET activated_at=$2 WHERE id=$1`, [c.id, now()]);
-    await moveStage(c.id, 'activated', 'PILOT', 'Offered a real job and a worker replied');
+    await moveStage(c.id, 'activated', 'PILOT', p.activation.means || 'Finished the set-up steps');
     return;
   }
   const i = steps.findIndex((s) => !s.done);
-  const step = CHECKLIST[i];
+  const step = p.activation.steps[i];
   const tag = `Next step: ${step.label}`;
   if (await one(`SELECT 1 FROM timeline WHERE contact_id=$1 AND actor='PILOT' AND why=$2`, [c.id, tag])) return; // one message per step
   await cancelPending(c, 'They have moved on to the next step', 'PILOT');
   const done = steps.filter((s) => s.done).map((s) => s.label);
   const { data, writtenBy, degraded } = await think({
     agent: 'PILOT', tier: 'fast', schema: Msg,
-    prompt: `${FACTS}\n\nCustomer: ${c.first_name || 'there'}, ${c.company}.\nDone so far: ${done.join(', ') || 'signed up only'}.\nThe one next step: ${step.next}, ${step.why}.`,
-    fallback: () => ({ subject: done.length ? 'Nice work. Here is the next step' : 'Welcome to HeyTeam', body: `Hi ${c.first_name || 'there'},\n\n${done.length ? `That is "${done.at(-1)!.toLowerCase()}" ticked off.` : 'Your account is ready.'} The next step: ${step.next.charAt(0).toLowerCase() + step.next.slice(1)}, ${step.why}.\n\nIf you would like a hand, reply to this email and we will help.\n\nThe HeyTeam team` }),
+    prompt: `${facts(p)}\n\nCustomer: ${c.first_name || 'there'}, ${c.company}.\nDone so far: ${done.join(', ') || 'signed up only'}.\nThe one next step: ${step.next}${step.why && `, ${step.why}`}.`,
+    fallback: () => ({ subject: done.length ? 'Nice work. Here is the next step' : `Welcome to ${p.businessName}`, body: `Hi ${c.first_name || 'there'},\n\n${done.length ? `That is "${done.at(-1)!.toLowerCase()}" ticked off.` : 'Your account is ready.'} The next step: ${step.next.charAt(0).toLowerCase() + step.next.slice(1)}${step.why && `, ${step.why}`}.\n\nIf you would like a hand, reply to this email and we will help.\n\n${p.teamName}` }),
   });
   await sendDraft(c, 'PILOT', [{ channel: 'email', kind: 'onboarding', subject: data.subject, body: data.body }], { writtenBy, degraded, why: tag });
 }
@@ -51,7 +44,7 @@ export async function runPilotFor(c: Contact) {
 export async function runPilotStuck() {
   const rows = await q<Contact>(
     `SELECT c.* FROM contacts c WHERE stage='free_account' AND activated_at IS NULL AND account_id IS NOT NULL AND NOT 'walkthrough' = ANY(tags)
-       AND coalesce((SELECT max(occurred_at) FROM events e WHERE e.account_id=c.account_id AND e.type <> 'user.login'), c.stage_changed_at) < $1`, [ago(48 * HOUR)]);
+       AND coalesce((SELECT max(occurred_at) FROM events e WHERE e.account_id=c.account_id AND NOT e.type = ANY($2)), c.stage_changed_at) < $1`, [ago(48 * HOUR), profile().health.login]);
   let n = 0;
   for (const c of rows) {
     const { steps } = await checklist(c.account_id);
@@ -62,11 +55,12 @@ export async function runPilotStuck() {
 }
 
 /** Product events arrive here after being stored. IDs and counts only. */
-export async function handleAppEvent(id: string) {
-  const e = await one(`SELECT * FROM events WHERE id=$1`, [id]);
+export async function handleAppEvent(id: string, source = 'app') {
+  const e = await one(`SELECT * FROM events WHERE id=$1 AND source=$2`, [id, source]);
   if (!e || e.processed_at) return;
+  const p = profile(), means = p.events.map[e.type];
   let c = await one<Contact>(`SELECT * FROM contacts WHERE account_id=$1`, [e.account_id]);
-  if (!c && e.type === 'account.created') {
+  if (!c && means === 'account.created') {
     const ref = e.payload.ref as string | undefined;
     const lead = ref ? await one<Contact>(`SELECT * FROM contacts WHERE id::text=$1 AND account_id IS NULL`, [ref]) : undefined;
     if (lead) {
@@ -79,7 +73,7 @@ export async function handleAppEvent(id: string) {
     } else {
       c = await createContact({ source: 'app', company: `Account ${e.account_id}`, account_id: e.account_id, plan: 'free' }, 'CONDUCTOR', 'Signed up directly, with no earlier lead');
       await moveStage(c.id, 'free_account', 'CONDUCTOR', 'Created an account');
-      await createTask({ contact: c, agent: 'BRIDGE', type: 'general', title: `Add contact details for account ${e.account_id}`, body: 'This account signed up without a tracked link, so we only have its ID. Look it up in the HeyTeam admin and add the name and email.', dedupe: `match-${e.account_id}` });
+      await createTask({ contact: c, agent: 'BRIDGE', type: 'general', title: `Add contact details for account ${e.account_id}`, body: `This account signed up without a tracked link, so we only have its ID. Look it up in the ${p.businessName} admin and add the name and email.`, dedupe: `match-${e.account_id}` });
       c = await readContact(c.id);
     }
   }
@@ -87,16 +81,16 @@ export async function handleAppEvent(id: string) {
     // The account.created event may still be on its way. Retry, then keep the event for later scoring.
     if (Date.now() - new Date(e.received_at).getTime() < 10 * 60_000) throw new Error(`No contact yet for account ${e.account_id}`);
   } else {
-    if (e.type === 'plan.upgraded') { await q(`UPDATE contacts SET plan=$2 WHERE id=$1`, [c.id, e.payload.plan ?? 'paid']); await moveStage(c.id, 'paid', 'CONDUCTOR', 'Upgraded to a paid plan'); }
-    if (e.type === 'plan.downgraded') {
+    if (means === 'plan.upgraded') { await q(`UPDATE contacts SET plan=$2 WHERE id=$1`, [c.id, e.payload.plan ?? 'paid']); await moveStage(c.id, 'paid', 'CONDUCTOR', 'Upgraded to a paid plan'); }
+    if (means === 'plan.downgraded') {
       const plan = e.payload.plan ?? 'free';
       await q(`UPDATE contacts SET plan=$2 WHERE id=$1`, [c.id, plan]);
       if (plan === 'free' && c.stage === 'paid') await moveStage(c.id, c.activated_at ? 'activated' : 'free_account', 'CONDUCTOR', 'Moved back to the free plan', true);
       await createTask({ contact: c, agent: 'PULSE', type: 'call', urgent: true, title: `${c.company} downgraded`, body: 'Find out why while it is fresh.', dedupe: `downgrade-${e.id}` });
     }
-    if (['account.created', 'company.updated', 'worker.added', 'job.created', 'job.offered', 'job.offer_replied'].includes(e.type)) await runPilotFor(c);
+    if (means === 'account.created' || p.activation.steps.some((s) => s.event === e.type)) await runPilotFor(c);
   }
-  await q(`UPDATE events SET processed_at=now() WHERE id=$1`, [id]);
+  await q(`UPDATE events SET processed_at=now() WHERE id=$1 AND source=$2`, [id, source]);
 }
 
 // ATLAS -------------------------------------------------------------------------------------------
@@ -132,7 +126,9 @@ export function parseCsv(text: string): string[][] {
   if (cell || row.length) { row.push(cell); rows.push(row); }
   return rows.map((r) => r.map((x) => x.trim())).filter((r) => r.some(Boolean));
 }
-const ukPhone = (v: string) => { const d = v.replace(/[^\d+]/g, '').replace(/^\+?44\(?0?\)?/, '0').replace(/^(7\d{9})$/, '0$1'); return /^0\d{9,10}$/.test(d) ? `+44${d.slice(1)}` : null; };
+const tidyPhone = (v: string) => {
+  if ((maybeCtx()?.profile.country ?? 'GB') !== 'GB') { const d = v.replace(/[^\d+]/g, ''); return /^\+?\d{7,15}$/.test(d) ? d : null; }
+  const d = v.replace(/[^\d+]/g, '').replace(/^\+?44\(?0?\)?/, '0').replace(/^(7\d{9})$/, '0$1'); return /^0\d{9,10}$/.test(d) ? `+44${d.slice(1)}` : null; };
 
 export function prepareImport(kind: string, csv: string) {
   const spec = COLUMNS[kind]; if (!spec) throw new Error('Choose crew, sites or customers');
@@ -153,7 +149,7 @@ export function prepareImport(kind: string, csv: string) {
     for (const [k, i] of Object.entries(col)) o[k] = r[i] ?? '';
     if (o.last_name) o.name = `${o.name ?? ''} ${o.last_name}`.trim();
     delete o.last_name;
-    if (o.phone) { const p = ukPhone(o.phone); if (p) o.phone = p; else issues.push({ row: n + 2, problem: `Phone number does not look right: ${o.phone}` }); }
+    if (o.phone) { const p = tidyPhone(o.phone); if (p) o.phone = p; else issues.push({ row: n + 2, problem: `Phone number does not look right: ${o.phone}` }); }
     if (o.email) { o.email = o.email.toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(o.email)) issues.push({ row: n + 2, problem: `Email does not look right: ${o.email}` }); }
     for (const f of spec) if (f.required && col[f.label] !== undefined && !o[f.label]) issues.push({ row: n + 2, problem: `Missing ${f.label}` });
     const key = kind === 'crew' ? o.phone : (o.address || o.name || '').toLowerCase();
@@ -162,7 +158,7 @@ export function prepareImport(kind: string, csv: string) {
   });
   return { mapping, rows, issues };
 }
-/** CSV for loading into HeyTeam. Cells that spreadsheets would run as formulas are neutralised. */
+/** CSV for loading into the product. Cells that spreadsheets would run as formulas are neutralised. */
 export function toCsv(rows: Record<string, string>[]) {
   const keys = [...new Set(rows.flatMap(Object.keys))];
   const esc = (v = '') => `"${(/^[=@\t\r]|^[+-](?!\d+$)/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;

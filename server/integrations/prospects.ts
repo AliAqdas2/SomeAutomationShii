@@ -1,6 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { config } from '../config.ts';
+import { profile } from '../context.ts';
 
 export type Prospect = {
   apolloId?: string; first_name: string; last_name: string; email: string | null; job_title: string; linkedin_url: string | null;
@@ -18,7 +19,7 @@ async function apollo(path: string, body: object) {
 const filters = () => ({
   person_titles: config.hunter.titles,
   organization_locations: config.hunter.locations,
-  organization_num_employees_ranges: ['11,50', '51,200'],
+  organization_num_employees_ranges: [`${Math.floor((profile().fit.sizeMin * 2) / 3) || 1},${Math.ceil((profile().fit.sizeMax * 5) / 3)}`],
   q_organization_keyword_tags: config.hunter.keywords,
 });
 export const searchApollo = async (page: number): Promise<{ id: string }[]> =>
@@ -30,7 +31,7 @@ export async function enrichApollo(id: string): Promise<Prospect | null> {
   return {
     apolloId: id, first_name: p.first_name ?? '', last_name: p.last_name ?? '', email: p.email ?? null, job_title: p.title ?? '', linkedin_url: p.linkedin_url ?? null,
     company: p.organization.name, company_size: p.organization.estimated_num_employees ?? null, website: p.organization.website_url ?? null,
-    location: p.organization.city ?? 'United Kingdom', industry: p.organization.industry ?? '',
+    location: p.organization.city ?? '', industry: p.organization.industry ?? '',
   };
 }
 

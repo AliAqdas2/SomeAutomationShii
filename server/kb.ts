@@ -1,4 +1,5 @@
 import { embedText } from './llm.ts';
+import { ctx } from './context.ts';
 import { hasVector, one, q } from './db.ts';
 
 export type Article = { id: string; title: string; body: string; score: number };
@@ -24,7 +25,7 @@ export async function searchKb(question: string, limit = 4): Promise<{ articles:
 export async function saveArticle(a: { id?: string; slug?: string; title: string; body: string; status: string; source?: string }) {
   const row = a.id
     ? await one(`UPDATE kb_articles SET title=$2, body=$3, status=$4, updated_at=now() WHERE id=$1 RETURNING id`, [a.id, a.title, a.body, a.status])
-    : await one(`INSERT INTO kb_articles (slug,title,body,status,source) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (slug) DO NOTHING RETURNING id`, [a.slug ?? null, a.title, a.body, a.status, a.source ?? 'team']);
+    : await one(`INSERT INTO kb_articles (slug,title,body,status,source) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (workspace_id, slug) DO NOTHING RETURNING id`, [a.slug ?? null, a.title, a.body, a.status, a.source ?? 'team']);
   if (row && hasVector) {
     const v = await embedText(`${a.title}\n${a.body}`);
     await q(`UPDATE kb_articles SET embedding=$2::vector WHERE id=$1`, [row.id, v]);
@@ -75,7 +76,9 @@ const START: [string, string][] = [
   ['How do I contact support?', 'Email hello@heyteam.ai or message us in the app.'],
   ['Does HeyTeam plan shifts with AI?', 'AI-assisted planning is not available yet. The website lists it as coming soon.'],
 ];
+/** The starting articles are about HeyTeam, so only its own business gets them. */
 export async function seedKb() {
+  if (!ctx().ws.legacy) return;
   if (await one(`SELECT 1 FROM kb_articles LIMIT 1`)) return;
   for (const [title, body] of START) await saveArticle({ slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'), title, body, status: 'published', source: 'heyteam.ai' });
 }

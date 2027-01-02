@@ -1,4 +1,6 @@
-# Deploying HeyTeam automation
+# Deploying Vortiq
+
+**Moving the live site from the single-business version?** Read [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) first. The move changes the database, so it needs a backup.
 
 One command starts the app and its own Postgres. Keys and other settings are entered in the browser.
 
@@ -18,9 +20,9 @@ One command starts the app and its own Postgres. Keys and other settings are ent
    ```
 
 4. The script prints a short block for your Caddyfile. Add it and reload Caddy.
-5. Open the site and sign in with the default email and password. Change the password in **Settings → Dashboard password**, and check **Address of this site** there too: message links use it.
+5. Open the site and sign in with the default email and password. Change the password and turn on two-step sign-in under **Your account**. If the address is not `https://subagent.heyteam.ai`, set `PUBLIC_URL` in `.env`: webhook addresses, invitations and message links use it.
 
-To start with a different sign-in, copy `.env.example` to `.env` and set `ADMIN_EMAIL` and `ADMIN_PASSWORD`. A password changed in Settings wins over the one in `.env`.
+To start with a different sign-in, copy `.env.example` to `.env` and set `ADMIN_EMAIL` and `ADMIN_PASSWORD` before the first start. They only create the first account; changing them later does nothing.
 
 **Without the script:** `docker compose up -d --build` does the same, minus the Caddy help. The app listens on `127.0.0.1:3100` on the server.
 
@@ -35,9 +37,10 @@ The same steps in short, all on the **Settings** page:
 1. **OpenAI:** paste the key, save, press **Test connection**.
 2. **GoHighLevel:** create the pipeline first; the stage names are listed on the card. Then paste the private integration token and location ID, save and test. Use the sandbox sub-account first.
 3. **Companies House** (free) checks firms automatically before cold email. **Apollo** finds leads and uses credits every weekday at 6am.
-4. **Webhooks:** copy the secret and give it to GoHighLevel, the website and the HeyTeam app (see below).
-5. **Demo mode:** turn it off when you are ready for real customers. The sample data is deleted.
-6. **Live sending:** turn it on last. First confirm that GHL allows your type of cold email and that the sending domain is warmed up.
+4. **System page:** give each address and its secret to whoever looks after GoHighLevel, the website and your product.
+5. **Demo mode** (HeyTeam only): turn it off when you are ready for real customers. The sample data is deleted.
+6. **Business setup:** finish every item on the checklist, including the legal name.
+7. **Live sending:** turn it on last. It needs two-step sign-in. First confirm that GHL allows your type of cold email and that the sending domain is warmed up.
 
 ## 3. Showing it in a meeting
 
@@ -57,9 +60,11 @@ With OpenAI connected, steps can take several seconds because the agents are wri
 | Need | Command, run on the server in this folder |
 |---|---|
 | See the logs | `docker compose logs -f app` |
-| Back up the data | `docker compose exec -T heyteam-db pg_dump -U heyteam heyteam > backup.sql` |
+| Back up the data, included database | `docker compose exec -T heyteam-db pg_dump -U heyteam -Fc heyteam > backup.dump` |
+| Back up the data, your own Postgres | `docker exec postgres pg_dump -U USER -Fc DBNAME > backup.dump` |
+| Restore into an empty database | `docker exec -i postgres pg_restore -U USER -d DBNAME --no-owner < backup.dump` |
 | Back up the master key | `docker compose cp app:/data/master.key ./master.key` |
-| Forgotten password | `docker compose exec app node server/reset-password.ts && docker compose restart app`, then sign in with the `.env` or default password |
+| Forgotten password | `docker compose exec app node server/reset-password.ts someone@example.com`. It prints a new password and turns off their two-step sign-in |
 
 Keep the two backups in different places. Saved keys are encrypted with the master key, so a restored database without it means entering the keys again. `docker compose down` is safe; `docker compose down -v` deletes everything.
 
@@ -69,42 +74,30 @@ Keep the two backups in different places. Saved keys are encrypted with the mast
 
 ## 5. Connecting other systems
 
-### What to send where
+The addresses and secrets are on each business's **System** page. What to send is in [docs/OPERATOR-GUIDE.md](docs/OPERATOR-GUIDE.md).
 
-| From | To | Header | Body |
-|---|---|---|---|
-| Website form (from its server, not the browser) | `/webhooks/lead` | `x-webhook-secret` | `first_name`, `email`, optional `last_name`, `phone`, `company`, `message` |
-| GHL: customer replied | `/webhooks/ghl` | `x-webhook-secret` | `type: message`, `contact_id`, `email`, `channel`, `body`, `message_id` |
-| GHL: appointment booked | `/webhooks/ghl` | `x-webhook-secret` | `type: appointment`, `contact_id` |
-| GHL: stage changed by a person | `/webhooks/ghl` | `x-webhook-secret` | `type: stage`, `contact_id`, `stage` |
-| In-app support message | `/webhooks/support` | `x-webhook-secret` | `account_id`, `message` |
-| HeyTeam app events | `/webhooks/app` | `x-heyteam-signature` | See below |
+## 6. Billing
 
-App events are signed. In Node:
+Billing is off until Stripe is connected, and a live key is refused unless `BILLING_LIVE=true` is also set. Keep it on test keys until [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) is complete.
 
-```js
-const body = JSON.stringify({
-  id: crypto.randomUUID(),            // reuse the same id when retrying
-  type: 'worker.added',
-  account_id: 'acc_123',
-  occurred_at: new Date().toISOString(),
-  data: { worker_count: 4 },          // only ref, worker_count and plan are allowed
-});
-const signature = 'sha256=' + crypto.createHmac('sha256', WEBHOOK_SECRET).update(body).digest('hex');
-await fetch(`${URL}/webhooks/app`, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-heyteam-signature': signature } });
-```
+1. In Stripe test mode, copy the secret key into `.env` as `STRIPE_SECRET_KEY`.
+2. Turn on the customer portal in Stripe, under Settings, Billing. Turn off plan changes there, because Vortiq handles them.
+3. Add a webhook to `https://YOUR-SITE/webhooks/stripe` for `checkout.session.*`, `customer.subscription.*`, `invoice.*` and `charge.refunded`.
+4. Copy its signing secret into `.env` as `STRIPE_WEBHOOK_SECRET`.
+5. Run `docker compose up -d`. Products and prices are created in Stripe the first time each is needed.
 
-- `account.created` should include `data.ref`. It arrives as `?ref=` on the sign-up page and links the account to the original lead.
-- `plan.upgraded` and `plan.downgraded` need `data.plan`: `free`, `growth` or `pro`.
-- The event names are listed on the System page.
+The internal organisation, which holds HeyTeam and Inspect360, is never billed.
 
-## 6. Where things are
+## 7. Where things are
 
 | Change | File |
 |---|---|
 | What each agent is told | `server/prompts.ts` |
 | Rules on who can be messaged and when | `server/conductor.ts` |
-| Upgrade triggers and health scoring | `server/agents/grow.ts` |
+| What each business starts with, including upgrade rules and events | `server/templates.ts` |
+| Health scoring | `server/agents/grow.ts` |
+| Who may do what | `server/auth.ts` |
+| Plans, credit prices and database changes | `server/migrations.ts` |
 | Schedules | `server/jobs.ts` |
 
 Run the tests with `npm test` (Node 22.18 or newer). Set `TEST_DATABASE_URL` to a throwaway database to include the full service tests.

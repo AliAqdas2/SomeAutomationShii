@@ -14,6 +14,13 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       PUBLIC_URL: ${PUBLIC_URL:-https://subagent.heyteam.ai}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      BILLING_LIVE: ${BILLING_LIVE:-}
+      MODEL_PRICES: ${MODEL_PRICES:-}
+      USD_TO_GBP: ${USD_TO_GBP:-}
+      MAX_CONCURRENT_AI: ${MAX_CONCURRENT_AI:-}
     volumes:
       - app-data:/data # holds the key that unlocks saved settings
     ports:

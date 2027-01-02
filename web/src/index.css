@@ -4,12 +4,14 @@
 @import "@fontsource/poppins/latin-600.css";
 @theme {
   --font-sans: "Poppins", ui-sans-serif, system-ui, sans-serif;
-  --color-navy: #0f1b3d;
-  --color-navy-2: #1b2850;
+  --color-navy: #0b1120;
+  --color-navy-2: #1c2740;
   --color-ink: #17213f;
   --color-soft: #55607d;
   --color-line: #e1e5ee;
-  --color-page: #f4f6fa;
+  --color-page: #f3f5fa;
+  --color-violet: #8174fb;
+  --color-mint: #31d9bf;
   --color-find: #2563eb;
   --color-convert: #7c3aed;
   --color-onboard: #0d9488;
@@ -19,6 +21,7 @@
 body { @apply bg-page text-ink text-[14px] leading-relaxed antialiased; }
 h1, h2, h3 { text-wrap: balance; }
 :focus-visible { outline: 2px solid var(--color-find); outline-offset: 2px; }
+.on-dark :focus-visible, .on-dark:focus-visible { outline-color: var(--color-mint); }
 @utility btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 h-9 font-medium text-[13px] whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed; }
 @layer components {
   .card { @apply bg-white border border-line rounded-xl; }

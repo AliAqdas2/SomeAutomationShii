@@ -211,7 +211,7 @@ export async function walkNext() {
       await withClock(when, async () => { await sendDue(c.id); await step.run(c, when); });
     }
     const next = { step: s.step + 1, contactId: s.contactId, base: base.toISOString() };
-    await q(`INSERT INTO settings (key,value) VALUES ('walkthrough',$1) ON CONFLICT (key) DO UPDATE SET value=$1`, [JSON.stringify(next)]);
+    await q(`INSERT INTO settings (key,value) VALUES ('walkthrough',$1) ON CONFLICT (workspace_id, key) DO UPDATE SET value=$1`, [JSON.stringify(next)]);
     return next;
   } finally { walking = false; }
 }

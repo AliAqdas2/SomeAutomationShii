@@ -1,10 +1,12 @@
 import './index.css';
-import { StrictMode, useState, type FormEvent, type ReactNode } from 'react';
+import { StrictMode, useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { BrowserRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { Activity, BookOpen, Bot, Columns3, Inbox, LayoutDashboard, ListChecks, LogOut, Menu, PenLine, PlayCircle, Settings2, Users, Workflow, X } from 'lucide-react';
-import { api, ApiError, Load, ToastHost, useGet } from './lib';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { Activity, BookOpen, Bot, Building2, ClipboardCheck, Columns3, CreditCard, Gauge, Inbox, LayoutDashboard, LayoutGrid, ListChecks, PenLine, PlayCircle, ScrollText, Settings2, Terminal, UserRound, Users, Workflow } from 'lucide-react';
+import { ApiError, bossy, can, here, homeOf, Load, orgPage, place, ToastHost, top, useGet, type Biz, type Session } from './lib';
+import { Join, Login, Setup } from './Entry';
+import { SendingStatus, Shell, type NavItem } from './Shell';
 import { HelpButton, TourHost } from './Tour';
 import Overview from './pages/Overview';
 import Pipeline from './pages/Pipeline';
@@ -12,69 +14,86 @@ import Contact from './pages/Contact';
 import Approvals from './pages/Approvals';
 import Tasks from './pages/Tasks';
 import Agents from './pages/Agents';
+import Agent from './pages/Agent';
 import Flow from './pages/Flow';
 import Settings from './pages/Settings';
+import BusinessSetup from './pages/BusinessSetup';
 import Walkthrough from './pages/Walkthrough';
-import { Content, Knowledge, Lists, System } from './pages/More';
+import { Content, Knowledge, Lists } from './pages/More';
+import System from './pages/System';
+import { AllBusinesses, Businesses, Record_ } from './pages/Group';
+import People from './pages/People';
+import Billing from './pages/Billing';
+import { Account, Console } from './pages/Account';
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
+const NOTICE = 'vortiq-notice';
+const fix = (path: string) => { try { sessionStorage.setItem(NOTICE, 'That page is not available to you, so here is one that is.'); } catch { /* the notice is a courtesy */ } location.replace(path); return null; };
 
-export const Mark = ({ size = 30 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden><rect width="32" height="32" rx="8" fill="#1b2850" /><path d="M7 9h7l5 7-5 7H7l5-7z" fill="#14b8a6" /><path d="M16 9h4l5 7-5 7h-4l5-7z" fill="#fff" /></svg>;
-
-const Split = ({ children }: { children: ReactNode }) => <main className="min-h-screen grid lg:grid-cols-[1.1fr_1fr]">
-    <section className="bg-navy text-white p-8 lg:p-14 flex flex-col justify-between gap-10">
-      <div className="flex items-center gap-3 font-semibold"><Mark />HeyTeam automation</div>
-      <div><h1 className="text-[32px] lg:text-[44px] leading-[1.12] font-semibold max-w-[14ch]">Agents do the chasing. You make the calls.</h1>
-        <div className="hidden lg:grid grid-cols-5 gap-1.5 mt-12 max-w-xl">{[['Find', 'find'], ['Convert', 'convert'], ['Onboard', 'onboard'], ['Support', 'support'], ['Grow', 'grow']].map(([l, c]) => <div key={l}><i className="block h-1.5 rounded-sm" style={{ background: `var(--color-${c})` }} /><span className="block mt-2 text-[13px] font-medium">{l}</span></div>)}</div></div>
-      <p className="hidden lg:block text-white/70">Creative Cloud Limited. Internal use only.</p>
-    </section><section className="flex items-center p-8 lg:p-14">{children}</section></main>;
-
-function Setup() {
-  const qc = useQueryClient(); const [code, setCode] = useState(new URLSearchParams(location.hash.slice(1)).get('code') ?? ''); const [password, setPw] = useState(''); const [url, setUrl] = useState(location.origin); const [demo, setDemo] = useState(true); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
-  const go = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setErr(''); try { await api('/setup', 'POST', { code, password, public_url: url, demo }); history.replaceState(null, '', '/'); await qc.resetQueries(); } catch (x) { setErr((x as Error).message); } setBusy(false); };
-  return <Split><form onSubmit={go} className="w-full max-w-sm space-y-4"><div><h2 className="text-[20px] font-semibold">Set up your dashboard</h2><p className="text-soft">This happens once. Keys and everything else come next, inside the app.</p></div>
-    <div><label className="label" htmlFor="code">Setup code</label><input id="code" className="field h-11" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} /><p className="text-soft text-[12.5px] mt-1">Shown at the end of ./deploy.sh and in the server log</p></div>
-    <div><label className="label" htmlFor="newpw">Choose a password</label><input id="newpw" type="password" autoComplete="new-password" minLength={10} className="field h-11" value={password} onChange={(e) => setPw(e.target.value)} /><p className="text-soft text-[12.5px] mt-1">10 or more characters</p></div>
-    <div><label className="label" htmlFor="site">Address of this site</label><input id="site" className="field h-11" value={url} onChange={(e) => setUrl(e.target.value)} /><p className="text-soft text-[12.5px] mt-1">Use the final https address. You can change it later in Settings</p></div>
-    <label className="flex gap-2.5 items-start cursor-pointer"><input type="checkbox" className="mt-1 size-4 accent-navy" checked={demo} onChange={(e) => setDemo(e.target.checked)} /><span>Start with demo data<span className="block text-soft text-[12.5px]">Made-up customers to look around with. You can remove them in Settings</span></span></label>
-    {err && <p role="alert" className="text-red-700">{err}</p>}<button className="btn-main h-11 w-full" disabled={busy || !code || password.length < 10}>{busy ? 'Setting up, a few seconds' : 'Finish setup'}</button></form></Split>;
+/** Where to go when the address does not name a place this person can open: the last one used, or else the first allowed. */
+function start(s: Session) {
+  const [o, w] = (s.last ?? '').split('/'), org = s.orgs.find((x) => x.id === o);
+  if (org && w === 'all' && bossy(org)) return orgPage(o, 'all');
+  if (org?.businesses.some((b) => b.id === w && b.status !== 'archived')) return homeOf(o, w);
+  for (const x of s.orgs) { const b = x.businesses.find((y) => y.status === 'active') ?? x.businesses.find((y) => y.status !== 'archived'); if (b) return homeOf(x.id, b.id); }
+  const boss = s.orgs.find(bossy); return boss ? orgPage(boss.id, 'businesses') : s.user.platform_admin ? '/app/admin' : '/app/account';
 }
 
-function Login() {
-  const qc = useQueryClient(); const [email, setEmail] = useState(''); const [password, set] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
-  const go = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setErr(''); try { await api('/login', 'POST', { email, password }); await qc.resetQueries(); } catch (x) { setErr((x as Error).message); } setBusy(false); };
-  return <Split><form onSubmit={go} className="w-full max-w-sm">
-      <h2 className="text-[20px] font-semibold mb-5">Sign in</h2>
-      <label className="label" htmlFor="email">Email</label><input id="email" type="email" autoFocus autoComplete="username" className="field h-11 mb-4" value={email} onChange={(e) => setEmail(e.target.value)} />
-      <label className="label" htmlFor="pw">Password</label><input id="pw" type="password" autoComplete="current-password" className="field h-11" value={password} onChange={(e) => set(e.target.value)} />
-      {err && <p role="alert" className="text-red-700 mt-2">{err}</p>}
-      <button className="btn-main h-11 w-full mt-4" disabled={busy || !email || !password}>{busy ? 'Signing in' : 'Sign in'}</button></form></Split>;
+function Root() {
+  const qc = useQueryClient(), q = useQuery<Session>({ queryKey: ['session'], queryFn: () => top('/session'), refetchInterval: 60000 });
+  const out = q.error instanceof ApiError && q.error.status === 401;
+  const first = useQuery<any>({ queryKey: ['first'], queryFn: () => top('/setup'), enabled: out });
+  useEffect(() => { const f = () => { here.user = null as never; qc.clear(); location.reload(); }; addEventListener('signed-out', f); return () => removeEventListener('signed-out', f); }, [qc]);
+  if (out) return first.data ? first.data.needed ? <Setup /> : <Login /> : <div className="p-10"><Load q={first}>{null}</Load></div>;
+  const s = q.data; if (!s) return <div className="p-10"><Load q={q}>{null}</Load></div>;
+  here.user = s.user;
+  const path = location.pathname;
+  if (path.startsWith('/app/account') || path.startsWith('/app/admin')) return <Above s={s} />;
+  const org = s.orgs.find((o) => o.id === place.org), biz = org?.businesses.find((b) => b.id === place.ws);
+  if (place.ws) return biz ? <Business s={s} org={org!} biz={biz} /> : s.user.platform_admin && s.user.mfa ? <Visit s={s} /> : fix(start(s));
+  if (place.org) { if (!org || !bossy(org)) return fix(start(s)); here.org = org; return <Organisation s={s} />; }
+  location.replace(start(s)); return null;
 }
 
-function Shell() {
-  const me = useGet('/me', 60000); const setup = useGet('/setup', 60000); const counts = useGet('/counts', 6000); const [open, setOpen] = useState(false); const qc = useQueryClient();
-  if (me.error instanceof ApiError && me.error.status === 401) return !setup.data ? <div className="p-10"><Load q={setup}>{null}</Load></div> : setup.data.needed ? <Setup /> : <Login />;
+/** Support staff are not members, so the business itself says whether they may look. */
+function Visit({ s }: { s: Session }) {
+  const me = useGet('/me', 60000); if (me.error) return fix(start(s)); if (!me.data) return <div className="p-10"><Load q={me}>{null}</Load></div>;
+  return <Business s={s} org={undefined} biz={{ id: place.ws, name: me.data.name, logo: null, status: 'active', stopped: false, template: me.data.template, legacy: false, role: 'viewer', can: me.data.can }} />;
+}
+
+function Business({ s, org, biz }: { s: Session; org: Session['orgs'][number] | undefined; biz: Biz }) {
+  // An archived or over-limit business can be read but not changed.
+  here.org = org as never; here.biz = ['draft', 'active'].includes(biz.status) ? biz : { ...biz, can: biz.can.filter((c) => c === 'view') };
+  useEffect(() => { if (org) void top('/session/place', 'PUT', { place: `${org.id}/${biz.id}` }).catch(() => {}); }, []);
+  const me = useGet('/me', 20000), counts = useGet('/counts', 6000);
   if (!me.data) return <div className="p-10"><Load q={me}>{null}</Load></div>;
-  const nav = [
-    ['/', 'Overview', LayoutDashboard], ['/flow', 'Live flow', Workflow], ['/approvals', 'Approvals', Inbox, counts.data?.approvals], ['/tasks', 'Tasks', ListChecks, counts.data?.tasks], ['/pipeline', 'Pipeline', Columns3], ['/agents', 'Agents', Bot],
-    ['/knowledge', 'Knowledge', BookOpen], ['/content', 'Content', PenLine], ['/lists', 'Customer lists', Users], ...(me.data.demo ? [['/walkthrough', 'Walkthrough', PlayCircle]] : []), ['/system', 'System', Activity], ['/settings', 'Settings', Settings2],
-  ] as [string, string, typeof Inbox, number?][];
-  return <TourHost><div className="lg:grid lg:grid-cols-[232px_1fr] min-h-screen">
-    <aside className="bg-navy text-white lg:sticky lg:top-0 lg:h-screen flex flex-col z-20">
-      <div className="flex items-center gap-3 px-5 h-16 font-semibold"><Mark size={28} />HeyTeam<button className="lg:hidden ml-auto p-2 cursor-pointer" aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button></div>
-      <nav className={`${open ? 'block' : 'hidden'} lg:block px-3 pb-3 space-y-0.5 flex-1 overflow-y-auto`}>
-        {nav.map(([to, label, Icon, n]) => <NavLink key={to} to={to} end={to === '/'} onClick={() => setOpen(false)} className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 h-10 font-medium transition-colors ${isActive ? 'bg-white text-navy' : 'text-white/80 hover:bg-navy-2 hover:text-white'}`}>
-          <Icon size={17} />{label}{!!n && <span className="ml-auto rounded-md bg-teal-400 text-navy text-[12px] font-semibold px-1.5 min-w-5 text-center">{n}</span>}</NavLink>)}
-      </nav>
-      <div className={`${open ? 'block' : 'hidden'} lg:block p-5 border-t border-white/10 text-[13px] text-white/75`}>
-        <p className="flex items-center gap-2"><i className={`size-2 rounded-full ${me.data.live ? 'bg-emerald-400' : 'bg-amber-400'}`} />{me.data.live ? 'Sending is live' : 'Dry run: nothing is sent'}</p>
-        <HelpButton onOpen={() => setOpen(false)} className="mt-3 w-full h-10 px-3 rounded-lg bg-navy-2 text-white font-medium hover:bg-white hover:text-navy transition-colors" />
-        <button className="flex items-center gap-2 mt-3 hover:text-white cursor-pointer" onClick={async () => { await api('/logout', 'POST'); await qc.resetQueries(); }}><LogOut size={15} />Sign out</button></div>
-    </aside>
-    <main className="min-w-0">
-      {me.data.demo && <p className="bg-amber-50 border-b border-amber-200 text-amber-950 px-4 sm:px-8 py-2 text-[13px]"><b className="font-semibold">Demo mode.</b> The people, companies and figures here are made up.{!me.data.openai && ' Drafts use templates until OpenAI is connected.'}</p>}
-      <Routes><Route path="/" element={<Overview />} /><Route path="/pipeline" element={<Pipeline />} /><Route path="/contacts/:id" element={<Contact />} /><Route path="/approvals" element={<Approvals />} /><Route path="/tasks" element={<Tasks />} />
-        <Route path="/agents" element={<Agents />} /><Route path="/knowledge" element={<Knowledge />} /><Route path="/content" element={<Content />} /><Route path="/lists" element={<Lists />} /><Route path="/walkthrough" element={<Walkthrough />} /><Route path="/flow" element={<Flow />} /><Route path="/settings" element={<Settings />} /><Route path="/system" element={<System />} /><Route path="*" element={<Navigate to="/" replace />} /></Routes>
-    </main></div></TourHost>;
+  const nav: (NavItem | false)[] = [
+    { to: '/overview', label: 'Overview', icon: LayoutDashboard }, { to: '/flow', label: 'Live flow', icon: Workflow }, { to: '/approvals', label: 'Approvals', icon: Inbox, n: counts.data?.approvals }, { to: '/tasks', label: 'Tasks', icon: ListChecks, n: counts.data?.tasks },
+    { to: '/pipeline', label: 'Pipeline', icon: Columns3 }, { to: '/agents', label: 'Agents', icon: Bot }, { to: '/knowledge', label: 'Knowledge', icon: BookOpen }, { to: '/content', label: 'Content', icon: PenLine }, { to: '/lists', label: 'Customer lists', icon: Users },
+    me.data.demo && can('configure') && { to: '/walkthrough', label: 'Walkthrough', icon: PlayCircle }, { to: '/setup', label: 'Business setup', icon: ClipboardCheck }, { to: '/system', label: 'System', icon: Activity }, can('configure') && { to: '/settings', label: 'Settings', icon: Settings2 }];
+  return <TourHost><Shell s={s} nav={nav.filter((x) => x !== false)} status={<SendingStatus />} foot={(close) => <HelpButton onOpen={close} className="w-full h-10 px-3 rounded-lg bg-navy-2 text-white font-medium hover:bg-white hover:text-navy transition-colors" />}>
+    <Notice /><Routes><Route path="/overview" element={<Overview />} /><Route path="/pipeline" element={<Pipeline />} /><Route path="/contacts/:id" element={<Contact />} /><Route path="/approvals" element={<Approvals />} /><Route path="/tasks" element={<Tasks />} />
+      <Route path="/agents" element={<Agents />} /><Route path="/agents/:name" element={<Agent />} /><Route path="/knowledge" element={<Knowledge />} /><Route path="/content" element={<Content />} /><Route path="/lists" element={<Lists />} /><Route path="/walkthrough" element={<Walkthrough />} /><Route path="/flow" element={<Flow />} />
+      <Route path="/setup" element={<BusinessSetup />} /><Route path="/system" element={<System />} />{can('configure') && <Route path="/settings" element={<Settings />} />}<Route path="*" element={<Navigate to="/overview" replace />} /></Routes></Shell></TourHost>;
 }
-createRoot(document.getElementById('root')!).render(<StrictMode><QueryClientProvider client={client}><ToastHost><BrowserRouter><Shell /></BrowserRouter></ToastHost></QueryClientProvider></StrictMode>);
+
+function Organisation({ s }: { s: Session }) {
+  useEffect(() => { void top('/session/place', 'PUT', { place: `${place.org}/all` }).catch(() => {}); }, []);
+  const nav: NavItem[] = [{ to: '/all', label: 'All businesses', icon: LayoutGrid }, { to: '/businesses', label: 'Manage businesses', icon: Building2 }, { to: '/people', label: 'Team', icon: Users }, { to: '/billing', label: 'Usage and billing', icon: CreditCard }, { to: '/record', label: 'Controls and record', icon: ScrollText }];
+  return <Shell s={s} nav={nav}><Notice /><Routes><Route path="/all" element={<AllBusinesses />} /><Route path="/businesses" element={<Businesses />} /><Route path="/people" element={<People />} /><Route path="/billing" element={<Billing />} /><Route path="/record" element={<Record_ />} /><Route path="*" element={<Navigate to="/all" replace />} /></Routes></Shell>;
+}
+function Above({ s }: { s: Session }) {
+  const nav: NavItem[] = [{ to: '/app/account', label: 'Your account', icon: UserRound }, ...(s.user.platform_admin ? [{ to: '/app/admin', label: 'Platform console', icon: Terminal }] : [])];
+  if (s.orgs.length) nav.unshift({ to: '/', label: 'Back to work', icon: Gauge });
+  return <Shell s={s} nav={nav}><Routes><Route path="/app/account" element={<Account />} /><Route path="/app/admin" element={s.user.platform_admin ? <Console /> : <Navigate to="/app/account" replace />} /><Route path="/" element={<Leave to={start(s)} />} /><Route path="*" element={<Navigate to="/app/account" replace />} /></Routes></Shell>;
+}
+function Leave({ to }: { to: string }) { useEffect(() => location.replace(to), [to]); return null; }
+function Notice() {
+  const text = NOTICE_TEXT; if (!text) return null;
+  return <p role="status" className="mx-4 sm:mx-8 mt-4 rounded-lg bg-blue-50 text-blue-950 px-4 py-2.5">{text}</p>;
+}
+const NOTICE_TEXT = (() => { try { const t = sessionStorage.getItem(NOTICE); sessionStorage.removeItem(NOTICE); return t; } catch { return null; } })();
+
+const join = /^\/join\/([\w-]+)$/.exec(location.pathname)?.[1];
+const Frame = ({ children }: { children: ReactNode }) => <StrictMode><QueryClientProvider client={client}><ToastHost>{children}</ToastHost></QueryClientProvider></StrictMode>;
+createRoot(document.getElementById('root')!).render(<Frame>{join ? <Join token={join} /> : <BrowserRouter basename={place.base}><Root /></BrowserRouter>}</Frame>);

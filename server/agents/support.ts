@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { humanTopic } from '../conductor.ts';
+import { profile } from '../context.ts';
 import { asContext, saveArticle, searchKb } from '../kb.ts';
 import { think, untrusted } from '../llm.ts';
 import { createTask, sendDraft, type Contact } from '../tools.ts';
@@ -13,7 +14,7 @@ const BUG = /\b(bug|error|crash(es|ed|ing)?|broken|not working|doesn'?t work|won
 
 export async function draftAnswer(text: string, name = '') {
   const { articles, confident } = await searchKb(text);
-  const hi = name ? `Hi ${name},\n\n` : '', bye = '\n\nHeyTeam support';
+  const hi = name ? `Hi ${name},\n\n` : '', bye = `\n\n${profile().supportName}`;
   const thought = await think({
     agent: 'SENTRY', tier: 'writer', schema: Answer,
     prompt: `${asContext(articles)}\n\nCustomer first name: ${name || 'unknown'}\nTheir message:\n${untrusted(text)}`,

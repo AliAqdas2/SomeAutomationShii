@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, Check, CircleHelp, ExternalLink, Eye, KeyRound, X } from 'lucide-react';
-import { useGet } from './lib';
-import { ABOUT, SETUP_ORDER, TOURS, type Ctx, type TourName } from './tour-steps';
+import { can, here, useGet } from './lib';
+import { ABOUT, TOURS, type Ctx, type TourName } from './tour-steps';
 
 /* ---- What is remembered, in this browser only ---- */
-const KEY = 'heyteam-tour';
+const KEY = 'vortiq-tour';
 type Saved = { v: 1; welcomed: boolean; tour: TourName | null; step: string; paused: boolean; at: Partial<Record<TourName, string>>; done: Partial<Record<TourName, boolean>> };
 const FRESH: Saved = { v: 1, welcomed: false, tour: null, step: '', paused: false, at: {}, done: {} };
 const known = (t: unknown, id: unknown) => typeof t === 'string' && Object.hasOwn(TOURS, t) && TOURS[t as TourName].steps.some((s) => s.id === id);
@@ -105,7 +105,7 @@ function Spot({ tour, i, go, pause, finish, swap }: { tour: TourName; i: number;
   const wall = 'fixed z-30'; const b = box;
   return <>
     {b ? <><div className={wall} style={{ top: 0, left: 0, right: 0, height: Math.max(0, b.top) }} /><div className={wall} style={{ top: Math.max(0, b.top + b.height), left: 0, right: 0, bottom: 0 }} /><div className={wall} style={{ top: b.top, height: b.height, left: 0, width: Math.max(0, b.left) }} /><div className={wall} style={{ top: b.top, height: b.height, left: b.left + b.width, right: 0 }} />
-      <div aria-hidden data-tour-ring className="fixed z-30 rounded-2xl pointer-events-none" style={{ ...b, boxShadow: '0 0 0 3px #14b8a6, 0 0 0 9999px rgb(15 27 61 / .55)' }} /></> : <div className={`${wall} inset-0 bg-navy/55`} />}
+      <div aria-hidden data-tour-ring className="fixed z-30 rounded-2xl pointer-events-none" style={{ ...b, boxShadow: '0 0 0 3px #31d9bf, 0 0 0 9999px rgb(11 17 32 / .6)' }} /></> : <div className={`${wall} inset-0 bg-navy/55`} />}
     <div ref={pop} role="dialog" aria-labelledby={tid} className="fixed z-40 bg-white shadow-2xl flex flex-col inset-x-0 bottom-0 rounded-t-2xl max-h-[56vh] md:inset-auto md:w-[384px] md:rounded-2xl md:max-h-[calc(100vh-24px)]" style={pos ? { left: pos.left, top: pos.top } : undefined}>
       <div className="flex items-center gap-2 pl-5 pr-2 pt-3 text-[12.5px] text-soft"><span>{name}, {i + 1} of {steps.length}</span><button className="ml-auto size-9 grid place-items-center cursor-pointer hover:text-ink" aria-label="Close the tour. You can continue later" onClick={pause}><X size={17} /></button></div>
       <div className="px-5 pb-4 overflow-y-auto" data-scroll><h2 ref={title} id={tid} tabIndex={-1} className="font-semibold text-[18px] leading-snug outline-none">{step.title}</h2>
@@ -115,7 +115,7 @@ function Spot({ tour, i, go, pause, finish, swap }: { tour: TourName; i: number;
         {step.done && ctx && <p role="status" className={`mt-3 flex items-center gap-2 font-medium ${done ? 'text-emerald-800' : 'text-soft'}`}>{done ? <Check size={16} strokeWidth={3} /> : <i className="size-3.5 rounded-full border-2 border-current" />}{done ? step.yes ?? 'Saved' : step.no ?? 'Not added yet'}</p>}
         {unsaved && <p role="alert" className="mt-3 bg-amber-50 text-amber-950 rounded-lg px-3 py-2">You typed something here but have not pressed Save. Save it first, or press the button again to move on without it.</p>}</div>
       <div className="flex items-center gap-2 px-5 py-3 border-t border-line">{i > 0 && <button className="btn-quiet -ml-2.5" onClick={() => go(i - 1)}>Back</button>}
-        <span className="ml-auto" />{last && tour === 'look' ? <><button className="btn-quiet" onClick={finish}>Finish</button><button className="btn-main" onClick={swap}><KeyRound size={15} />Set up my keys</button></>
+        <span className="ml-auto" />{last && tour === 'look' && can('configure') ? <><button className="btn-quiet" onClick={finish}>Finish</button><button className="btn-main" onClick={swap}><KeyRound size={15} />Set up my keys</button></>
           : <button className="btn-main" onClick={next}>{last ? 'Finish' : step.done && !done ? 'Skip for now' : 'Next'}{!last && <ArrowRight size={15} />}</button>}</div></div></>;
 }
 
@@ -128,28 +128,21 @@ function Modal({ label, close, children }: { label: string; close: () => void; c
 
 function Welcome({ start, skip }: { start: (t: TourName) => void; skip: () => void }) {
   return <Modal label="Welcome" close={skip}><div className="p-6 sm:p-8"><h2 className="text-[24px] font-semibold leading-tight">Welcome. Here is how this works</h2>
-    <p className="mt-2">This app looks after sales and customer messages for HeyTeam. Eleven AI agents find leads, write messages, answer questions and watch for customers who are slipping away. You check their work.</p>
+    <p className="mt-2">This is where {here.biz.name} looks after its sales and customer messages. Eleven AI agents find leads, write messages, answer questions and watch for customers who are slipping away. You check their work.</p>
     <ol className="mt-5 space-y-3">{[['Agents write', 'They draft an email or reply when something happens, such as a new lead or a question.'], ['You approve', 'Drafts wait on the Approvals page. You can edit, approve or reject each one.'], ['It sends', 'Approved messages go out through GoHighLevel. Until you turn on live sending, nothing leaves the app.']].map(([t, s], n) => <li key={t} className="flex gap-3"><span className="size-7 rounded-full bg-navy text-white grid place-items-center font-semibold text-[13px] shrink-0">{n + 1}</span><span><b className="font-semibold">{t}.</b> {s}</span></li>)}</ol>
-    <div className="bg-page rounded-xl p-4 mt-5"><h3 className="font-semibold">To make it work for real you will need</h3><ul className="mt-1.5 space-y-1">{[['An OpenAI key', 'so the agents can write'], ['A GoHighLevel token and location ID', 'so messages can be sent'], ['Apollo and Companies House keys', 'optional, to find and check leads']].map(([a, z]) => <li key={a} className="flex gap-2"><KeyRound size={15} className="mt-1 shrink-0 text-onboard" /><span><b className="font-medium">{a}</b>, {z}</span></li>)}</ul><p className="text-soft mt-2">The guide shows you where to get each one. You can look round without any of them.</p></div>
-    <div className="flex flex-wrap gap-2 mt-6"><button autoFocus className="btn-main h-11" onClick={() => start('look')}><Eye size={16} />Show me round</button><button className="btn-plain h-11" onClick={() => start('setup')}><KeyRound size={15} />Set up my keys</button><button className="btn-quiet h-11" onClick={skip}>Skip</button></div>
+    {can('configure') && <div className="bg-page rounded-xl p-4 mt-5"><h3 className="font-semibold">To make it work for real you will need</h3><ul className="mt-1.5 space-y-1">{[['An OpenAI key', 'so the agents can write'], ['A GoHighLevel token and location ID', 'so messages can be sent'], ['Apollo and Companies House keys', 'optional, to find and check leads']].map(([a, z]) => <li key={a} className="flex gap-2"><KeyRound size={15} className="mt-1 shrink-0 text-onboard" /><span><b className="font-medium">{a}</b>, {z}</span></li>)}</ul><p className="text-soft mt-2">The guide shows you where to get each one. You can look round without any of them.</p></div>}
+    <div className="flex flex-wrap gap-2 mt-6"><button autoFocus className="btn-main h-11" onClick={() => start('look')}><Eye size={16} />Show me round</button>{can('configure') && <button className="btn-plain h-11" onClick={() => start('setup')}><KeyRound size={15} />Set up my keys</button>}<button className="btn-quiet h-11" onClick={skip}>Skip</button></div>
     <p className="text-soft text-[13px] mt-3">You can open this again at any time with the Help button in the menu.</p></div></Modal>;
 }
 
 function Help({ close, path, start, saved }: { close: () => void; path: string; start: (t: TourName, id?: string) => void; saved: Saved }) {
-  const here = ABOUT[path.startsWith('/contacts/') ? '/contacts' : path];
+  const about = ABOUT[path.startsWith('/contacts/') ? '/contacts' : path.startsWith('/agents/') ? '/agents' : path];
   return <Modal label="Help" close={close}><div className="p-6 sm:p-7"><div className="flex items-start"><h2 className="text-[20px] font-semibold flex-1">Help</h2><button aria-label="Close" className="size-9 -mt-1 -mr-2 grid place-items-center cursor-pointer" onClick={close}><X size={18} /></button></div>
-    {here && <section className="mt-2"><h3 className="font-semibold">This page: {here.name}</h3><p className="mt-1">{here.what}</p><ul className="list-disc pl-5 mt-2 space-y-1">{here.can.map((x) => <li key={x}>{x}</li>)}</ul></section>}
-    <section className="mt-6 divide-y divide-line border-y border-line">{(['look', 'setup'] as const).map((t) => { const T = TOURS[t], at = saved.at[t], n = T.steps.findIndex((s) => s.id === at);
+    {about && <section className="mt-2"><h3 className="font-semibold">This page: {about.name}</h3><p className="mt-1">{about.what}</p><ul className="list-disc pl-5 mt-2 space-y-1">{about.can.map((x) => <li key={x}>{x}</li>)}</ul></section>}
+    <section className="mt-6 divide-y divide-line border-y border-line">{(can('configure') ? ['look', 'setup'] as const : ['look'] as const).map((t) => { const T = TOURS[t], at = saved.at[t], n = T.steps.findIndex((s) => s.id === at);
       return <div key={t} className="py-4 flex flex-wrap items-center gap-2"><div className="flex-1 min-w-52"><h3 className="font-semibold">{T.name}</h3><p className="text-soft text-[13px]">{n > 0 ? `You stopped at step ${n + 1} of ${T.steps.length}.` : saved.done[t] ? 'Finished.' : T.sub}</p></div>
         {n > 0 && <button className="btn-main" onClick={() => start(t, at)}>Continue</button>}<button className={n > 0 ? 'btn-plain' : 'btn-main'} onClick={() => start(t)}>{n > 0 || saved.done[t] ? 'Start again' : 'Start'}</button></div>; })}</section>
     </div></Modal>;
 }
 
 export const HelpButton = ({ onOpen, className = '' }: { onOpen?: () => void; className?: string }) => { const t = useTour(); return <button className={`flex items-center gap-2 cursor-pointer ${className}`} onClick={() => { onOpen?.(); t.help(); }}><CircleHelp size={17} />Help and tour</button>; };
-
-/** The one thing to do next, taken from what is really connected. */
-export function NextStep() {
-  const c = useSetup(), { start } = useTour(); if (!c) return null;
-  const list = SETUP_ORDER(c), n = list.filter((x) => x.done).length, next = list.find((x) => !x.done); if (!next) return null;
-  return <section data-tour="next" className="card p-5 mb-6 flex flex-wrap items-center gap-x-5 gap-y-3"><div className="flex-1 min-w-60"><p className="text-soft text-[13px]">Setup: {n} of {list.length} done</p><h2 className="font-semibold text-[16px]">Next: {next.title}</h2><p className="text-soft">{next.why}</p></div><button className="btn-main" onClick={() => start('setup', next.id)}>Show me how<ArrowRight size={15} /></button></section>;
-}

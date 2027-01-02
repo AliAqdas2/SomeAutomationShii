@@ -2,7 +2,10 @@
 import { randomUUID } from 'node:crypto';
 import { config, ghlReady } from './config.ts';
 import { ago, ahead, DAY, now, nextSendWindow } from './clock.ts';
-import { one, q } from './db.ts';
+import { ctx, trace } from './context.ts';
+import { one, q, sysOne } from './db.ts';
+import { entitlements } from './credits.ts';
+import { haltReason, isSuppressed, suppress } from './workspaces.ts';
 import { agentMayMove, canSend, isAnswer, riskyWording, stageLabel, type Kind, type Stage } from './conductor.ts';
 import { canAutopilot, type AgentName } from './prompts.ts';
 import { enqueue } from './queue.ts';
@@ -28,7 +31,7 @@ export async function readContact(id: string): Promise<Contact> {
 
 /** Record what was done and why, here and on the GHL timeline. */
 export async function logToTimeline(c: { id: string; is_sample: boolean }, actor: string, action: string, why = '') {
-  await q(`INSERT INTO timeline (contact_id, actor, action, why, at) VALUES ($1,$2,$3,$4,$5)`, [c.id, actor, action, why, now()]);
+  await q(`INSERT INTO timeline (contact_id, actor, action, why, at, trace) VALUES ($1,$2,$3,$4,$5,$6)`, [c.id, actor, action, why, now(), trace() ?? null]);
   await toGhl(c, { op: 'note', body: `${actor}: ${action}${why ? `\nWhy: ${why}` : ''}` });
 }
 
@@ -40,6 +43,7 @@ export async function createContact(d: Partial<Contact> & { source: string; scor
     [...keys.map((k) => (d as any)[k]), now()],
   ))!;
   await logToTimeline(c, actor, 'Added to the pipeline as New lead', why);
+  if (!c.is_sample && (await isSuppressed(c))) { await optOut(c, 'They opted out before'); return readContact(c.id); }
   await toGhl(c, { op: 'contact' });
   return c;
 }
@@ -63,8 +67,8 @@ export async function moveStage(contactId: string, to: Stage, actor: string, why
 
 export async function createTask(t: { contact?: Contact; agent: string; type: 'call' | 'reply' | 'linkedin' | 'bug' | 'review' | 'general'; title: string; body?: string; urgent?: boolean; dedupe?: string; messageId?: string }) {
   const row = await one(
-    `INSERT INTO tasks (contact_id, agent, type, title, body, urgent, dedupe_key, message_id, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`,
-    [t.contact?.id ?? null, t.agent, t.type, t.title, t.body ?? '', t.urgent ?? false, t.dedupe ?? null, t.messageId ?? null, now()],
+    `INSERT INTO tasks (contact_id, agent, type, title, body, urgent, dedupe_key, message_id, created_at, assignee) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (workspace_id, dedupe_key) DO NOTHING RETURNING id`,
+    [t.contact?.id ?? null, t.agent, t.type, t.title, t.body ?? '', t.urgent ?? false, t.dedupe ?? null, t.messageId ?? null, now(), ctx().profile.escalation || null],
   );
   if (row && t.contact) {
     await logToTimeline(t.contact, t.agent, `Created a task for a person: ${t.title}`);
@@ -75,15 +79,15 @@ export async function createTask(t: { contact?: Contact; agent: string; type: 'c
 
 export type Draft = { channel: 'email' | 'sms' | 'linkedin' | 'in_app'; kind: Kind; subject?: string; body: string; offsetDays?: number };
 /** Save drafts. They wait for a person unless the agent has earned autopilot and nothing looks risky. */
-export async function sendDraft(c: Contact, agent: AgentName, drafts: Draft[], o: { writtenBy: string; degraded?: boolean; review?: string; why: string }) {
+export async function sendDraft(c: Contact, agent: AgentName, drafts: Draft[], o: { writtenBy: string; degraded?: string | false; review?: string; why: string }) {
   if (c.opted_out && !drafts.every((d) => d.kind === 'support_reply')) return [];
   const a = await one(`SELECT autopilot, enabled FROM agents WHERE name=$1`, [agent]);
   if (a && !a.enabled) { // paused: never write, but never lose someone who is waiting for an answer
     if (drafts.some((d) => isAnswer(d.kind))) await createTask({ contact: c, agent, type: 'reply', title: `Reply to ${c.first_name || c.company}: ${agent} is paused`, urgent: true });
     return [];
   }
-  const risk = o.review ?? drafts.map((d) => riskyWording(`${d.subject ?? ''} ${d.body}`)).find(Boolean) ?? (o.degraded ? 'OpenAI was unavailable, so this is a template' : undefined);
-  const auto = a?.autopilot && canAutopilot(agent) && !risk;
+  const risk = o.review ?? drafts.map((d) => riskyWording(`${d.subject ?? ''} ${d.body}`)).find(Boolean) ?? (o.degraded || undefined);
+  const auto = a?.autopilot && canAutopilot(agent) && !risk && (await entitlements(ctx().ws.org_id)).autopilot;
   const seq = randomUUID();
   const ids: string[] = [];
   for (const [i, d] of drafts.entries()) {
@@ -102,15 +106,27 @@ export async function sendDraft(c: Contact, agent: AgentName, drafts: Draft[], o
 const touches = async (contactId: string) =>
   (await q(`SELECT sent_at FROM messages WHERE contact_id=$1 AND direction='out' AND sent_at > $2 AND kind NOT IN ('reply','support_reply')`, [contactId, ago(8 * DAY)])).map((r) => r.sent_at as Date);
 
+/** What canSend needs to know about the business, and which channels an owner has approved for real sending. */
+const place = async () => { const { checks } = (await sysOne(`SELECT checks FROM workspaces WHERE id=$1`, [ctx().ws.id]))!; return { country: ctx().profile.country, reviewed: Boolean(checks.outreach), channels: (checks.channels ?? []) as string[] }; };
+/** A link the business has not set up must never reach a customer as a dead end. */
+const missingLink = (body: string) => (body.includes('{{signup_link}}') && !config.signupUrl ? 'Add a sign-up page in Settings first, or take the sign-up link out.' : body.includes('{{calendar_link}}') && !config.calendarUrl ? 'Add a booking page in Settings first, or take the booking link out.' : undefined);
+
+/** For the model: which links it may use. */
+export const linkList = () => `LINKS you may use: ${[config.signupUrl && '{{signup_link}}', config.calendarUrl && '{{calendar_link}}'].filter(Boolean).join(' and ') || 'none, do not include any link'}`;
+/** For templates: how someone can take the next step, using only links that exist. */
+export const nextSteps = () => [config.signupUrl && 'You can start here: {{signup_link}}', config.calendarUrl && 'If you would rather be shown round, pick a 15 minute slot: {{calendar_link}}'].filter(Boolean).join('\n\n') || 'Reply to this message and we will help you with the next step.';
+
 /** Approve drafts. Throws with a readable reason when the rules forbid it. */
 export async function approve(ids: string[], by: string, edits: Record<string, { subject?: string | null; body: string }> = {}) {
   const msgs = await q(`SELECT * FROM messages WHERE id = ANY($1) AND status='pending_approval' ORDER BY step`, [ids]);
   if (!msgs.length) throw new Error('Those messages have already been dealt with.');
   const c = await readContact(msgs[0].contact_id);
   if (msgs.some((m) => m.contact_id !== c.id)) throw new Error('Approve one contact at a time.');
+  const where = await place(), { policy_version } = (await sysOne(`SELECT policy_version FROM workspaces WHERE id=$1`, [ctx().ws.id]))!;
   for (const m of msgs) {
-    const check = canSend(c, m, [], now());
+    const check = canSend(c, m, [], now(), where), gap = missingLink(edits[m.id]?.body ?? m.body);
     if (!check.ok && check.action === 'block') throw new Error(check.reason);
+    if (gap) throw new Error(gap);
   }
   for (const m of msgs) {
     const e = edits[m.id];
@@ -118,8 +134,8 @@ export async function approve(ids: string[], by: string, edits: Record<string, {
     const at = isAnswer(m.kind) && !m.offset_days ? now() : nextSendWindow(ahead(m.offset_days * DAY));
     const linkedin = m.channel === 'linkedin';
     const ok = await q(
-      `UPDATE messages SET status=$2, subject=$3, body=$4, scheduled_at=$5, approved_by=$6, review_reason=NULL WHERE id=$1 AND status='pending_approval' RETURNING id`,
-      [m.id, linkedin ? 'with_human' : 'scheduled', text.subject, text.body, at, by],
+      `UPDATE messages SET status=$2, subject=$3, body=$4, scheduled_at=$5, approved_by=$6, approved_at=$7, policy_version=$8, review_reason=NULL WHERE id=$1 AND status='pending_approval' RETURNING id`,
+      [m.id, linkedin ? 'with_human' : 'scheduled', text.subject, text.body, at, by, now(), policy_version],
     );
     if (ok.length && linkedin) await createTask({ contact: c, agent: m.agent, type: 'linkedin', title: `Send LinkedIn request to ${c.first_name} ${c.last_name}`, body: text.body, messageId: m.id });
   }
@@ -149,6 +165,7 @@ export async function cancelPending(c: Contact, why: string, agent?: AgentName) 
 
 export async function optOut(c: Contact, why: string) {
   await q(`UPDATE contacts SET opted_out=true, opted_out_at=$2, nurture_until=NULL WHERE id=$1`, [c.id, now()]);
+  if (!c.is_sample) await suppress(c, why);
   await cancelPending(c, 'Opted out');
   await logToTimeline(c, 'CONDUCTOR', 'Opted out of every channel', why);
   await moveStage(c.id, 'nurture', 'CONDUCTOR', 'Opted out');
@@ -156,23 +173,36 @@ export async function optOut(c: Contact, why: string) {
 }
 
 export function renderForSending(c: Contact, m: { body: string; channel: string; kind: string }) {
-  const text = m.body.replaceAll('{{signup_link}}', `${config.publicUrl}/r/${c.id}`).replaceAll('{{calendar_link}}', config.calendarUrl);
+  const text = m.body.replaceAll('{{signup_link}}', `${config.publicUrl}/r/${ctx().ws.id}/${c.id}`).replaceAll('{{calendar_link}}', config.calendarUrl);
   if (m.kind === 'support_reply' || m.channel === 'in_app') return text;
-  return m.channel === 'sms' ? `${text}\nReply STOP to opt out.` : `${text}\n\nDon't want these emails? Reply "stop" or use ${config.publicUrl}/u/${c.id}`;
+  const from = m.kind === 'cold' && ctx().profile.legalName ? `\n\nSent by ${ctx().profile.legalName}.` : '\n'; // people are entitled to know which company is writing
+  return m.channel === 'sms' ? `${text}\nReply STOP to opt out.` : `${text}${from}\nDon't want these emails? Reply "stop" or use ${config.publicUrl}/u/${ctx().ws.id}/${c.id}`;
 }
 
+/** How long an approval lasts. The last follow-up goes eight days after the first. */
+const STALE = 15 * DAY;
 /** Send everything that is due. Claims each row first, so a crash can never send the same message twice. */
 export async function sendDue(contactId?: string) {
   await q(`UPDATE messages SET status='failed', status_reason='Interrupted while sending. Check GHL before resending.' WHERE status='sending' AND claimed_at < now() - interval '15 minutes'`);
   let sent = 0;
-  for (;;) {
+  for (let i = 0; i < 50; i++) { // a busy business takes turns with the others
+    if (await haltReason()) return sent; // checked before every message, so an emergency stop takes hold at once
     const m = await one(
-      `UPDATE messages SET status='sending', claimed_at=now() WHERE id = (SELECT id FROM messages WHERE status='scheduled' AND scheduled_at <= $1 AND (contact_id=$2 OR ($2::uuid IS NULL AND contact_id NOT IN (SELECT id FROM contacts WHERE 'walkthrough' = ANY(tags)))) ORDER BY scheduled_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,
+      `UPDATE messages SET status='sending', claimed_at=now() WHERE id = (SELECT id FROM messages WHERE status='scheduled' AND scheduled_at <= $1 AND agent NOT IN (SELECT name FROM agents WHERE NOT enabled) AND (contact_id=$2 OR ($2::uuid IS NULL AND contact_id NOT IN (SELECT id FROM contacts WHERE 'walkthrough' = ANY(tags)))) ORDER BY scheduled_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,
       [now(), contactId ?? null],
     );
     if (!m) return sent;
     const c = await readContact(m.contact_id);
-    const check = canSend(c, m, await touches(c.id), now());
+    const { policy_version } = (await sysOne(`SELECT policy_version FROM workspaces WHERE id=$1`, [ctx().ws.id]))!;
+    const old = m.approved_at && +now() - +m.approved_at > STALE ? 'It was approved over two weeks ago' : m.policy_version && m.policy_version !== policy_version ? 'The rules or the business profile changed after it was approved' : undefined;
+    if (old && !isAnswer(m.kind)) {
+      await q(`UPDATE messages SET status='pending_approval', review_reason=$2, approved_by=NULL, approved_at=NULL, offset_days=0 WHERE id=$1`, [m.id, `${old}. Please check it again.`]);
+      await logToTimeline(c, 'CONDUCTOR', 'Sent a message back for approval', old);
+      continue;
+    }
+    const gone = !c.opted_out && !c.is_sample && (await isSuppressed(c)), gap = missingLink(m.body);
+    const where = await place();
+    const check = gone ? { ok: false as const, action: 'block' as const, reason: 'Opted out. We never message them again.' } : gap ? { ok: false as const, action: 'block' as const, reason: gap } : canSend(c, m, await touches(c.id), now(), where);
     if (!check.ok) {
       if (check.action === 'defer') await q(`UPDATE messages SET status='scheduled', scheduled_at=$2, status_reason=$3 WHERE id=$1`, [m.id, check.until, check.reason]);
       else {
@@ -181,18 +211,20 @@ export async function sendDue(contactId?: string) {
       }
       continue;
     }
-    const live = config.sendLive && ghlReady() && !c.is_sample && m.channel !== 'in_app';
+    const practice = (await one(`SELECT simulate FROM agents WHERE name=$1`, [m.agent]))?.simulate;
+    const live = config.sendLive && ghlReady() && !c.is_sample && !practice && where.channels.includes(m.channel);
     try {
       const ext = live ? await ghl.sendMessage(c.id, { channel: m.channel, subject: m.subject, body: renderForSending(c, m) }) : null;
       const inApp = m.channel === 'in_app' && !c.is_sample;
       await q(`UPDATE messages SET status=$2, sent_at=$3, external_id=$4, status_reason=NULL WHERE id=$1`, [m.id, live || inApp ? 'sent' : 'simulated', now(), ext]);
-      await logToTimeline(c, m.agent, `${live || inApp ? 'Sent' : 'Simulated sending'} ${m.subject ? `"${m.subject}"` : `a ${m.channel.replace('_', '-')} message`}`, live || inApp ? '' : c.is_sample ? 'Sample contact, nothing left the system' : 'Dry run is on, nothing left the system');
+      await logToTimeline(c, m.agent, `${live || inApp ? 'Sent' : 'Simulated sending'} ${m.subject ? `"${m.subject}"` : `a ${m.channel.replace('_', '-')} message`}`, live || inApp ? '' : c.is_sample ? 'Sample contact, nothing left the system' : practice ? `${m.agent} is in simulation, nothing left the system` : 'Dry run is on, nothing left the system');
       sent++;
     } catch (e) {
       await q(`UPDATE messages SET status='failed', status_reason=$2 WHERE id=$1`, [m.id, (e as Error).message.slice(0, 300)]);
       await createTask({ contact: c, agent: 'CONDUCTOR', type: 'general', title: `Message to ${c.company} failed to send`, body: (e as Error).message.slice(0, 300), urgent: true });
     }
   }
+  return sent;
 }
 
 export async function ghlJob(d: { contactId: string; op: string; body?: string; title?: string }) {

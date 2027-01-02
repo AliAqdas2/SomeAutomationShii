@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { ago, ahead, DAY, now } from '../clock.ts';
 import { humanTopic, isOptOut, stripQuoted } from '../conductor.ts';
+import { profile } from '../context.ts';
 import { one, q } from '../db.ts';
 import { asContext, searchKb } from '../kb.ts';
 import { think, untrusted } from '../llm.ts';
-import { addTag, cancelPending, createTask, logToTimeline, moveStage, optOut, readContact, sendDraft, type Contact } from '../tools.ts';
+import { addTag, cancelPending, createTask, logToTimeline, moveStage, optOut, readContact, linkList, nextSteps, sendDraft, type Contact } from '../tools.ts';
 import { answerSupport } from './support.ts';
 
 export const BUCKETS = ['Interested', 'Question', 'Not now', 'Wrong person', 'Not interested', 'Unsubscribe'] as const;
@@ -35,20 +36,19 @@ export async function handleInbound(messageId: string) {
 }
 
 async function runConcierge(c: Contact, text: string) {
-  const { articles, confident } = await searchKb(text);
+  const { articles, confident } = await searchKb(text), p = profile(), re = `Re: ${p.businessName}`;
   const { data, writtenBy, degraded } = await think({
     agent: 'CONCIERGE', tier: 'writer', schema: Reply,
-    prompt: `${asContext(articles)}\n\nFrom: ${c.first_name} at ${c.company}\nTheir message:\n${untrusted(text)}`,
+    prompt: `${asContext(articles)}\n\n${linkList()}\n\nFrom: ${c.first_name} at ${c.company}\nTheir message:\n${untrusted(text)}`,
     fallback: () => {
       const bucket = guessBucket(text);
-      const hi = `Hi ${c.first_name || 'there'},\n\n`, bye = '\n\nThe HeyTeam team';
-      const links = 'You can start free here: {{signup_link}}\n\nIf you would rather be shown round, pick a 15 minute slot: {{calendar_link}}';
-      if (bucket === 'Not now') return { bucket, answered: true, subject: 'Re: HeyTeam', reply: `${hi}No problem, thanks for letting me know. I will check in again in about three months.${bye}` };
-      if (bucket === 'Wrong person') return { bucket, answered: true, subject: 'Re: HeyTeam', reply: `${hi}Thanks for telling me. Who would be the best person to speak to about staff cover?${bye}` };
-      if (bucket === 'Interested') return { bucket, answered: true, subject: 'Re: HeyTeam', reply: `${hi}Good to hear from you. ${links}${bye}` };
+      const hi = `Hi ${c.first_name || 'there'},\n\n`, bye = `\n\n${p.teamName}`, links = nextSteps();
+      if (bucket === 'Not now') return { bucket, answered: true, subject: re, reply: `${hi}No problem, thanks for letting me know. I will check in again in about three months.${bye}` };
+      if (bucket === 'Wrong person') return { bucket, answered: true, subject: re, reply: `${hi}Thanks for telling me. Who would be the best person to speak to${p.outreach.lastPoint ? ` about ${p.outreach.lastPoint}` : ''}?${bye}` };
+      if (bucket === 'Interested') return { bucket, answered: true, subject: re, reply: `${hi}Good to hear from you. ${links}${bye}` };
       return confident
-        ? { bucket, answered: true, subject: 'Re: HeyTeam', reply: `${hi}${articles[0].body}\n\n${links}${bye}` }
-        : { bucket, answered: false, subject: 'Re: HeyTeam', reply: `${hi}Thanks, good question. I want to give you the right answer, so a colleague will come back to you shortly.${bye}` };
+        ? { bucket, answered: true, subject: re, reply: `${hi}${articles[0].body}\n\n${links}${bye}` }
+        : { bucket, answered: false, subject: re, reply: `${hi}Thanks, good question. I want to give you the right answer, so a colleague will come back to you shortly.${bye}` };
     },
   });
   if (data.bucket === 'Not interested' || data.bucket === 'Unsubscribe') { await optOut(c, `CONCIERGE read the reply as "${data.bucket}"`); return data.bucket; }
@@ -77,7 +77,7 @@ export async function runBridge(contactId?: string) {
     if (!c.has_nudge) {
       const { data, writtenBy, degraded } = await think({
         agent: 'BRIDGE', tier: 'fast', schema: Note, prompt: `Recipient: ${c.first_name || 'there'} at ${c.company}. They opened the sign-up page about a day ago.`,
-        fallback: () => ({ subject: 'Need a hand getting started?', body: `Hi ${c.first_name || 'there'},\n\nI saw you had a look at HeyTeam but did not get as far as an account. If the setup put you off, we can help you with it.\n\nYour link is here when you are ready: {{signup_link}}\n\nNadeem` }),
+        fallback: () => ({ subject: 'Need a hand getting started?', body: `Hi ${c.first_name || 'there'},\n\nI saw you had a look at ${profile().businessName} but did not get as far as an account. If the setup put you off, we can help you with it.\n\nYour link is here when you are ready: {{signup_link}}\n\n${profile().signer}` }),
       });
       await sendDraft(c, 'BRIDGE', [{ channel: 'email', kind: 'nudge', subject: data.subject, body: data.body }], { writtenBy, degraded, why: 'Opened the sign-up page over 24 hours ago with no account' });
       nudges++;
@@ -97,6 +97,6 @@ export async function trackSignupClick(contactId: string) {
 export async function runNurture() {
   for (const c of await q<Contact>(`SELECT * FROM contacts WHERE stage='nurture' AND NOT opted_out AND nurture_until < $1`, [now()])) {
     await q(`UPDATE contacts SET nurture_until=NULL WHERE id=$1`, [c.id]);
-    await sendDraft(c, 'CONCIERGE', [{ channel: 'email', kind: 'checkin', subject: 'Checking back in', body: `Hi ${c.first_name || 'there'},\n\nYou asked me to come back in a few months. Is finding shift cover still something you want to sort out at ${c.company}?\n\nIf so, you can try HeyTeam free here: {{signup_link}}\n\nNadeem` }], { writtenBy: 'template', review: 'Check it still makes sense before sending', why: '90 days since they said not now' });
+    await sendDraft(c, 'CONCIERGE', [{ channel: 'email', kind: 'checkin', subject: 'Checking back in', body: `Hi ${c.first_name || 'there'},\n\nYou asked me to come back in a few months. Is ${profile().outreach.lastPoint || 'this'} still something you want to sort out at ${c.company}?\n\n${nextSteps()}\n\n${profile().signer}` }], { writtenBy: 'template', review: 'Check it still makes sense before sending', why: '90 days since they said not now' });
   }
 }

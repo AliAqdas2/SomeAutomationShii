@@ -6,9 +6,9 @@ export const STAGES = [
   { key: 'new_lead', label: 'New lead', means: 'Researched and scored, not yet contacted', owner: 'HUNTER' },
   { key: 'in_sequence', label: 'In sequence', means: 'Receiving personalised outreach', owner: 'SCRIBE' },
   { key: 'replied', label: 'Replied', means: 'Has responded in any channel', owner: 'CONCIERGE' },
-  { key: 'call_booked', label: 'Call booked', means: "On Nadeem's calendar", owner: 'Human' },
-  { key: 'free_account', label: 'Free account', means: 'Signed up at portal.heyteam.ai', owner: 'PILOT' },
-  { key: 'activated', label: 'Activated', means: 'Offered a real job and a worker replied', owner: 'PULSE' },
+  { key: 'call_booked', label: 'Call booked', means: 'On the calendar', owner: 'Human' },
+  { key: 'free_account', label: 'Free account', means: 'Signed up', owner: 'PILOT' },
+  { key: 'activated', label: 'Activated', means: 'Reached first value', owner: 'PULSE' },
   { key: 'paid', label: 'Paid', means: 'On a paid plan', owner: 'PULSE + UPLIFT' },
   { key: 'at_risk', label: 'At risk', means: 'Health score red', owner: 'PULSE, then human' },
   { key: 'advocate', label: 'Advocate', means: 'Gave a review, case study or referral', owner: 'ADVOCATE' },
@@ -45,12 +45,15 @@ export function canSend(
   m: { kind: string; channel: string },
   recentTouches: Date[],
   at: Date,
+  /** The business's country, and whether someone has confirmed the outreach rules for it. */
+  place: { country: string; reviewed: boolean } = { country: 'GB', reviewed: true },
 ): SendCheck {
   const block = (reason: string): SendCheck => ({ ok: false, action: 'block', reason });
   if (c.opted_out && m.kind !== 'support_reply') return block('Opted out. We never message them again.');
   if (m.channel === 'email' && !c.email) return block('No email address on record.');
   if (m.channel === 'sms' && !c.phone) return block('No phone number on record.');
   if (m.kind === 'cold') {
+    if (place.country !== 'GB' && !place.reviewed) return block('Cold outreach rules for this country have not been confirmed yet. Do this in Business setup.');
     if (c.corporate_status !== 'verified') return block('Cold outreach needs a confirmed limited company or LLP (PECR).');
     if (m.channel === 'email' && PERSONAL.test(c.email!)) return block('Cold outreach goes to work addresses only.');
   }
@@ -75,7 +78,7 @@ export const isOptOut = (text: string) =>
 
 const HUMAN: [RegExp, string][] = [
   [/\b(refund|charged|billing|invoice (is )?wrong|money back)\b/i, 'Billing or refund'],
-  [/\b(cancel (my|our|the) (account|plan|subscription)|cancelling|leaving heyteam|close (my|our) account)\b/i, 'Cancellation'],
+  [/\b(cancel (my|our|the) (account|plan|subscription)|cancelling|leaving|close (my|our) account)\b/i, 'Cancellation'],
   [/\b(gdpr|delete (my|our|all) (data|account|details)|subject access)\b/i, 'Data deletion or privacy'],
   [/\b(solicitor|lawyer|legal|sue|contract terms?|liabilit)/i, 'Legal or contract'],
   [/\b(discount|cheaper|better price|price|pricing|how much|cost)\b/i, 'Pricing question'],
